@@ -21,9 +21,9 @@ Spec 003 ships a single `select_combobox` helper, an LLM client with provider di
 - `fill_open_question(root, selector, answer)` reuses the existing `_type_into` pattern. Orchestrator owns the enumerate → answer → fill loop and increments `questions_answered`.
 - `LLMError(AgentError)` lives in `src/exceptions.py`. Provider failures (network, auth, model error) raise `LLMError`; the orchestrator catches and logs, but does NOT abort the run — open-ended questions are best-effort in v1, and a partial pre-submit is more useful than a 500.
 - Unit tests cover: combobox helper against a fixture (positive-match, miss, ambiguous), open-question enumeration (each exclusion + each label-shape rule), LLM cache (same input → cached answer with mocked provider).
-- E2E targets (per gate-5 inspection; subject to live verification at gate 6):
-  - Modern Health: `fields_filled == 5` (4 standard + work_authorization), `questions_answered >= 1`.
-  - Valtech: `fields_filled == 5` (4 standard + location_city), `questions_answered == 0`.
+- E2E targets (locked in after gate-6 live verification):
+  - Modern Health: `fields_filled == 5` (4 standard + work_authorization), `questions_answered == 0` (the cert-programs prompt is a single-line text input — see Implementation findings).
+  - Valtech: `fields_filled == 6` (4 standard + preferred_first_name + location_city), `questions_answered == 0`.
   - Tucows: `fields_filled == 5` (4 standard + work_authorization), `questions_answered == 3`.
   - Transcarent: `fields_filled == 5` (4 standard + work_authorization), `questions_answered == 0`.
 
@@ -106,7 +106,7 @@ Spec 003 ships a single `select_combobox` helper, an LLM client with provider di
   ```
   Single helper for both autocomplete-list (location_city: server-filtered) and static-options (work_authorization: client-filtered) shapes. Both surface the same DOM contract (`role="option"` items appear after typing).
 - New `async def enumerate_open_questions(root) -> list[OpenQuestion]`. Returns a list of `(selector, label, max_words)` tuples. Algorithm:
-  1. Locate every `textarea`, plus every `input[type="text"]` not already in `OPEN_QUESTION_EXCLUSIONS`.
+  1. Locate every `textarea`. (Text inputs are intentionally excluded — see gate-6 finding in Implementation findings; the DOM signal between `<textarea>` and `<input type="text">` is doing real work.)
   2. For each candidate, resolve its label (associated `<label for=…>`, then `aria-labelledby`, then closest preceding `<label>` sibling).
   3. Apply the label-shape filter:
      - ends with `?`, OR
@@ -189,8 +189,8 @@ Tradeoff: a single universal prompt is simpler than per-question-type templates 
 - `test_llm_cache.py` — wire a fake provider that increments a counter; call `answer_question` twice with same args, assert provider invoked once. Call with different applicant, assert invoked again.
 
 **`tests/e2e/`**
-- Update `test_apply_modern_health_dry_run.py` (spec 001's existing e2e): assert `fields_filled == 5`, `questions_answered >= 1`.
-- Update `test_eu_subdomain_dry_run.py` (Valtech, from spec 002): assert `fields_filled == 5`, `questions_answered == 0`.
+- Update `test_apply_modern_health_dry_run.py` (spec 001's existing e2e): assert `fields_filled == 5`, `questions_answered == 0` (cert-programs prompt is a single-line text input — see Implementation findings).
+- Update `test_eu_subdomain_dry_run.py` (Valtech, from spec 002): assert `fields_filled == 6` (Valtech has `#preferred_name` plus the `location_city` combo), `questions_answered == 0`.
 - Update `test_iframe_embedded_dry_run.py` (Tucows, from spec 002): assert `fields_filled == 5`, `questions_answered == 3`.
 - Update `test_legacy_domain_dry_run.py` (Transcarent, from spec 002): assert `fields_filled == 5`, `questions_answered == 0`.
 - Inspection completed at gate 5 — see Implementation findings for the per-form breakdown that drove the assertion targets above.
@@ -254,6 +254,11 @@ The pieces have a forced order because two of them need eyeball verification bef
   - **`r"city|location"` substring-match risk.** Pattern would also match labels containing "Allocation", "Relocation". None present in the verified set; accepted as a v1 watchpoint rather than tightening to `\bcity\b|\blocation\b` preemptively.
 
 - **Out-of-scope observations during gate 5.** Transcarent has education-section combos (`#school--0`, `#degree--0`, `#discipline--0`) with stable labels; not wired in spec 003 (no payload fields for education). Future-spec territory.
+- **Gate 6 (live Modern Health verification).** Surfaced a fabrication trap: the "How did you hear about this job?" single-line text input matched the question filter (starts with "How"), but the LLM correctly refused to fabricate a source. The 800-char refusal also exceeded `press_sequentially`'s 15s default, surfacing a second bug. Resolution: narrow `enumerate_open_questions` candidates to **textarea only** — DOM signal honored (textareas for narrative, text inputs for factual answers). Defensive `timeout=60_000` on open-question fills against future long answers. Validates the spec's "safer to under-detect than over-detect" bias: textareas-only is the safer narrowing, and the LLM's refusal is the corroborating signal that the original "input[type='text'] also" candidate query was overshooting.
+- **Gate 6 (Modern Health cert-programs DOM/UX mismatch).** Modern Health's cert-programs question — labeled "Have completed any Product Marketing Certification programs? If you have, please list or describe them below." — is rendered as `<input type="text" class="input__single-line">`, not a textarea. This is a Greenhouse no-code form builder artifact: employers pick widget type independently of prompt phrasing, so "list or describe" prompts can land in short-form DOM. The textareas-only filter correctly rejects this case, accepting the under-detection. Modern Health legitimately exercises 0 LLM-answered questions in this build; Tucows (3 textareas) is the LLM showcase among the verified set.
+- **Gate 6 (work_authorization payload values are per-form).** Live verification surfaced that the `work_authorization` payload value can't be universal across the verified set. Modern Health's options are long descriptive strings ("I am authorized to work for any employer in the country in which this position is based.", etc.) — the payload value `"I am authorized"` substring-matches. Tucows and Transcarent both use binary `Yes` / `No` options — the payload value `"Yes"` matches. The same applicant payload can't satisfy both shapes at once. Resolution: per-form e2e payloads. The `examples/payload.json` template stays pointed at Modern Health with the descriptive value (since `bash scripts/try.sh` hits Modern Health by default). Future work: a config layer that maps `work_authorization` intent ("authorized" vs "needs sponsorship") to per-form value lookup tables. Out of scope for spec 003.
+- **Gate 6 (Valtech `preferred_first_name` discovered live).** Pre-live prediction was 5 / 0; actual is 6 / 0. Valtech's form has a `#preferred_name` input that the existing fill-conditionally rule (added in spec 002) picks up. The gate-5 inspection focused on combos and textareas only — preferred_first_name is a standard text field, so the inspector didn't flag it. Cheap calibration; spec 005's URL allow-list work could include a per-form-field-inventory step to prevent this category of miss.
+- **Gate 6 (Tucows Q1 answer started with a markdown heading).** Live verification of Tucows' three answers showed that question 1 ("Briefly share about a time...") returned an answer beginning with `# Process Automation Example` — a markdown H1. Greenhouse renders the textarea as plain text so the heading shows literally. Cosmetic, doesn't affect correctness or word count. Tightening the prompt with "no markdown formatting; plain prose only" is a one-line fix; deferred to a future spec rather than re-running gate 4 here.
 
 ## Implementation note
 Spec 003 finally activates `detect_platform`'s dispatch in `fill_standard_fields`. This was forecast in spec 002's implementation note. The dispatch is now load-bearing for the two combobox callers; the text-field loop above it remains uniform-strategy.

@@ -33,6 +33,8 @@ async def test_legacy_domain_dry_run_reaches_pre_submit() -> None:
             last_name="Doe",
             email="jane@example.com",
             phone="+15551234567",
+            # Transcarent uses binary Yes/No options for work_auth.
+            work_authorization="Yes",
         ),
         resume_path=RESUME_PATH,
         dry_run=True,
@@ -44,5 +46,9 @@ async def test_legacy_domain_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    assert resp.fields_filled == 4
+    # Transcarent: 4 standard text + work_authorization combobox.
+    # No #preferred_name; no question textareas (only the invisible
+    # g-recaptcha textarea, which OPEN_QUESTION_EXCLUSIONS rejects).
+    assert resp.fields_filled == 5
+    assert resp.questions_answered == 0
     assert Path(resp.screenshot_path).is_file()

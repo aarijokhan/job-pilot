@@ -36,6 +36,7 @@ async def test_eu_subdomain_dry_run_reaches_pre_submit() -> None:
             preferred_first_name="Janie",
             email="jane@example.com",
             phone="+15551234567",
+            location_city="San Francisco",
         ),
         resume_path=RESUME_PATH,
         dry_run=True,
@@ -47,6 +48,10 @@ async def test_eu_subdomain_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    # Valtech has #preferred_name, so the optional fill should fire — 5 total.
-    assert resp.fields_filled == 5
+    # Valtech: 4 standard text + preferred_first_name + location_city combobox.
+    # No work_authorization combo on this form. The "availability and notice
+    # period" textarea is intentionally filter-rejected (not required, no
+    # question word, no ?) — see spec 003 Implementation findings.
+    assert resp.fields_filled == 6
+    assert resp.questions_answered == 0
     assert Path(resp.screenshot_path).is_file()

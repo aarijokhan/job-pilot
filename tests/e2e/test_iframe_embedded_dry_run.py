@@ -35,6 +35,9 @@ async def test_iframe_embedded_dry_run_reaches_pre_submit() -> None:
             last_name="Doe",
             email="jane@example.com",
             phone="+15551234567",
+            # Tucows uses binary Yes/No options for work_auth — substring match
+            # against descriptive options (Modern Health-style) won't fire.
+            work_authorization="Yes",
         ),
         resume_path=RESUME_PATH,
         dry_run=True,
@@ -46,5 +49,9 @@ async def test_iframe_embedded_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    assert resp.fields_filled == 4
+    # Tucows: 4 standard text + work_authorization combobox + 3 LLM-answered
+    # textareas (replaced-manual-process, dev-experience-improvement, AI-tools).
+    # No #preferred_name on this form.
+    assert resp.fields_filled == 5
+    assert resp.questions_answered == 3
     assert Path(resp.screenshot_path).is_file()

@@ -32,6 +32,9 @@ async def test_modernhealth_dry_run_reaches_pre_submit() -> None:
             preferred_first_name="Janie",
             email="jane@example.com",
             phone="+15551234567",
+            # Modern Health's work_auth options are long descriptive strings;
+            # this substring matches "I am authorized to work for any employer..."
+            work_authorization="I am authorized",
         ),
         resume_path=RESUME_PATH,
         dry_run=True,
@@ -43,7 +46,10 @@ async def test_modernhealth_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    # Modern Health doesn't have a preferred_name input, so the optional
-    # fill-conditionally rule must skip cleanly — we still expect 4.
-    assert resp.fields_filled == 4
+    # Modern Health: 4 standard text fields + work_authorization combobox.
+    # No #preferred_name on this form; no question textareas (the cert-programs
+    # prompt is a single-line text input, not a textarea — see spec 003
+    # Implementation findings, gate-6 DOM/UX mismatch entry).
+    assert resp.fields_filled == 5
+    assert resp.questions_answered == 0
     assert Path(resp.screenshot_path).is_file()
