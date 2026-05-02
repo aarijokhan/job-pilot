@@ -1,0 +1,75 @@
+import time
+from pathlib import Path
+from typing import Literal
+
+from playwright.async_api import Playwright
+from ulid import ULID
+
+from src.adapters import greenhouse
+from src.agent.browser import new_context
+from src.agent.logger import get_run_logger
+from src.api.schemas import ApplyRequest, ApplyResponse
+from src.exceptions import AgentError
+
+ARTIFACTS_DIR = Path("artifacts")
+
+
+async def apply(req: ApplyRequest, playwright: Playwright) -> ApplyResponse:
+    run_id = str(ULID())
+    log = get_run_logger(run_id)
+    started = time.monotonic()
+
+    run_dir = ARTIFACTS_DIR / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    screenshot_path = run_dir / "final.png"
+
+    resume = Path(req.resume_path)
+    if not resume.is_file():
+        log.error("resume_missing", step="validate_resume", path=str(resume))
+        raise AgentError(f"resume_path does not exist: {req.resume_path}")
+
+    log.info("start", step="orchestrate", job_url=str(req.job_url), dry_run=req.dry_run)
+
+    async with new_context(playwright) as context:
+        page = await context.new_page()
+
+        step_started = time.monotonic()
+        await page.goto(str(req.job_url), wait_until="domcontentloaded")
+        log.info("navigated", step="goto", duration_ms=_ms(step_started))
+
+        step_started = time.monotonic()
+        fields_filled = await greenhouse.fill_basic_fields(page, req.applicant)
+        log.info(
+            "filled",
+            step="fill_basic_fields",
+            count=fields_filled,
+            duration_ms=_ms(step_started),
+        )
+
+        step_started = time.monotonic()
+        await greenhouse.upload_resume(page, str(resume.resolve()))
+        log.info("uploaded", step="upload_resume", duration_ms=_ms(step_started))
+
+        stopped_at: Literal["pre_submit", "submitted"] = "pre_submit"
+        if not req.dry_run:
+            step_started = time.monotonic()
+            await greenhouse.click_submit(page)
+            log.info("submitted", step="click_submit", duration_ms=_ms(step_started))
+            stopped_at = "submitted"
+
+        await page.screenshot(path=str(screenshot_path), full_page=True)
+
+    duration_ms = _ms(started)
+    log.info("done", step="orchestrate", status="success", duration_ms=duration_ms)
+
+    return ApplyResponse(
+        run_id=run_id,
+        stopped_at=stopped_at,
+        fields_filled=fields_filled,
+        duration_ms=duration_ms,
+        screenshot_path=str(screenshot_path),
+    )
+
+
+def _ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
