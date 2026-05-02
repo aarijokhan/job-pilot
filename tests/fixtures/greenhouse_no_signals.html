@@ -1,0 +1,28 @@
+<!doctype html>
+<!--
+  Hand-rolled stub with neither Modern signal: no data-discover, no
+  remix-css-*. detect_platform should fall through to the safety default
+  ("modern") rather than returning a "classic" verdict — there is no
+  positive Classic signal documented, so absence of Modern is treated as
+  unknown, and unknown defaults to the strategy that works on both.
+  Same selector surface as the Modern stub.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/assets/application.css" />
+    <title>Stub — Greenhouse with no Modern signals</title>
+  </head>
+  <body>
+    <main>
+      <form action="/apply" method="post">
+        <input id="first_name" name="first_name" type="text" />
+        <input id="last_name" name="last_name" type="text" />
+        <input id="email" name="email" type="email" />
+        <input id="phone" name="phone" type="tel" />
+        <input type="file" />
+        <button type="submit">Submit</button>
+      </form>
+    </main>
+  </body>
+</html>

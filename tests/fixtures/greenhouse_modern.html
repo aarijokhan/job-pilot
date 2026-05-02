@@ -1,0 +1,26 @@
+<!doctype html>
+<!--
+  Hand-rolled minimal Modern (Remix/React) Greenhouse stub.
+  Carries both ADR-0003 detection signals: data-discover on the form, and a
+  remix-css-* class on a link tag. detect_platform should return "modern".
+  Real Modern pages are ~500KB; this stub is what the unit test actually needs.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/build/_assets/root-CRG6OPKI.css" class="remix-css-abc" />
+    <title>Stub — Modern Greenhouse</title>
+  </head>
+  <body>
+    <main>
+      <form data-discover="true" action="/apply" method="post">
+        <input id="first_name" name="first_name" type="text" />
+        <input id="last_name" name="last_name" type="text" />
+        <input id="email" name="email" type="email" />
+        <input id="phone" name="phone" type="tel" />
+        <input type="file" />
+        <button type="submit">Submit</button>
+      </form>
+    </main>
+  </body>
+</html>
