@@ -5,7 +5,9 @@
     "last_name": "Doe",
     "preferred_first_name": "Janie",
     "email": "jane@example.com",
-    "phone": "+15551234567"
+    "phone": "+15551234567",
+    "location_city": "San Francisco",
+    "work_authorization": "I am authorized"
   },
   "resume_path": "./examples/sample_resume.pdf",
   "dry_run": true

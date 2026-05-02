@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 from typing import Literal, TypeAlias
 
-from playwright.async_api import Frame, Page
+from playwright.async_api import Frame, Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.api.schemas import Applicant
@@ -21,11 +21,16 @@ SELECTORS: dict[str, str] = {
     "preferred_first_name": "#preferred_name",
     "resume_input": 'input[type="file"]',
     "submit": 'button[type="submit"]',
-    # Combobox triggers vary across employers; the two patterns below cover the
-    # known shapes in the sample set. The combobox helper uses these as the
-    # outer container; it then locates the typeable input inside.
-    "location_city": '[name="job_application[location_city]"], #candidate-location',
-    "work_authorization": '[name*="authorized"], [aria-label*="authorized"]',
+}
+
+# Per-employer custom-question comboboxes have dynamic input ids
+# (`question_35724340002` etc.) but stable label wording. We resolve their
+# trigger via `get_by_label(<pattern>)` rather than a CSS id selector.
+# Patterns are case-insensitive substrings; broaden if a sample form uses
+# different phrasing rather than narrowing per-employer.
+COMBOBOX_FIELDS: dict[str, str] = {
+    "location_city": r"city|location",
+    "work_authorization": r"authoriz",
 }
 
 
@@ -83,33 +88,49 @@ async def resolve_form_root(page: Page) -> FormRoot:
     return frame
 
 
-async def fill_basic_fields(root: FormRoot, applicant: Applicant) -> int:
-    """Fill the standard text fields using the Modern strategy.
+async def fill_standard_fields(root: FormRoot, applicant: Applicant) -> int:
+    """Fill the standard payload fields, dispatching per widget shape.
 
-    Per-char typing + Tab fires the events React listens for so state commits
-    and onBlur validation runs. `locator.press` (rather than `page.keyboard.press`)
-    keeps the call safe on a `Frame`. The Modern strategy works on real Classic
-    pages too at a small per-char cost, so spec 002 doesn't branch — see the
-    implementation note in specs/002-form-shapes.md. `detect_platform` is still
-    called: spec 003's dropdown handling will branch on the return value.
+    Text fields use the Modern strategy uniformly (per-char typing + Tab) — it
+    fires the events React listens for so state commits and onBlur validation
+    runs, and works on real Classic pages too at a small per-char cost.
 
-    Optional fields (currently only `preferred_first_name`) follow the
-    fill-conditionally rule: skip silently when either the form lacks the input
-    or the payload omits the value. `fields_filled` only counts what was actually
-    typed.
+    Combobox fields (`location_city`, `work_authorization`) branch on
+    `detect_platform`: Modern → react-select via `select_combobox`; Classic →
+    native `select_option(label=...)`. The Classic branch is unverified live
+    (no Classic sample in the verified set has these fields wired) — spec 003
+    documents this as a known limitation.
+
+    All optional fields follow the fill-conditionally rule: skip silently when
+    either the payload omits the value or the form lacks the input.
+    `fields_filled` only counts what was actually written.
     """
-    # Called for forward-compat with spec 003's dropdown branch; result
-    # is intentionally discarded — spec 002's text path doesn't dispatch.
-    await detect_platform(root)
+    platform = await detect_platform(root)
     filled = 0
+
     for field in ("first_name", "last_name", "email", "phone"):
         await _type_into(root, SELECTORS[field], getattr(applicant, field))
         filled += 1
+
     if applicant.preferred_first_name:
         sel = SELECTORS["preferred_first_name"]
         if await root.locator(sel).count() > 0:
             await _type_into(root, sel, applicant.preferred_first_name)
             filled += 1
+
+    for field, label_pattern in COMBOBOX_FIELDS.items():
+        value: str | None = getattr(applicant, field)
+        if not value:
+            continue
+        trigger = root.get_by_label(re.compile(label_pattern, re.IGNORECASE)).first
+        if await trigger.count() == 0:
+            continue
+        if platform == "modern":
+            await select_combobox(root, trigger, value)
+        else:
+            await trigger.select_option(label=value)
+        filled += 1
+
     return filled
 
 
@@ -120,35 +141,34 @@ async def _type_into(root: FormRoot, selector: str, value: str) -> None:
     await locator.press("Tab")
 
 
-async def select_combobox(root: FormRoot, trigger_selector: str, value: str) -> None:
-    """Drive a react-select-style combobox: click trigger, type to filter, click option.
+async def select_combobox(root: FormRoot, trigger: Locator, value: str) -> None:
+    """Drive a react-select-style combobox: open, type to filter, click option.
+
+    `trigger` is the typeable element — either an `<input role="combobox">`
+    (Modern Greenhouse with `get_by_label` resolution) or an outer wrapper
+    that contains such an input (the unit-test fixture). The helper detects
+    which and types into the right place.
 
     Works for both autocomplete-list (server-filtered, e.g. location_city) and
     static-options (client-filtered, e.g. work_authorization) shapes — both
-    surface the same DOM contract: a `role="combobox"` trigger that, when
-    clicked, exposes one or more `role="option"` items elsewhere in the form.
+    surface the same DOM contract: clicking the trigger exposes one or more
+    `role="option"` items, then `value` substring-matches (case-insensitive)
+    against their rendered text.
 
-    `value` is matched case-insensitively against rendered option text via
-    substring. Callers should pass a value specific enough to disambiguate when
-    multiple options share a prefix (e.g. "I am authorized" rather than "Yes"
-    when both "Yes, I am authorized" and "Yes, I require sponsorship" exist).
+    Callers should pass a value specific enough to disambiguate options that
+    share a prefix (e.g. "I am authorized" rather than "Yes" when both
+    "Yes, I am authorized" and "Yes, I require sponsorship" exist).
 
-    Raises `FieldNotFound` if the trigger is missing or no option matches.
+    Raises `FieldNotFound` if the trigger can't be opened or no option matches.
     """
-    trigger = root.locator(trigger_selector).first
     try:
         await trigger.click()
     except PlaywrightTimeoutError as err:
-        raise FieldNotFound(
-            f"combobox trigger not found: {trigger_selector!r}"
-        ) from err
+        raise FieldNotFound("combobox trigger could not be clicked") from err
 
-    # react-select renders a typeable input inside the trigger; some variants
-    # use role="combobox" on the input, others rely on the outer container.
-    combobox_input = trigger.locator('input[role="combobox"]').or_(
-        trigger.locator("input").first
-    )
-    await combobox_input.press_sequentially(value, delay=20)
+    is_input = await trigger.evaluate("el => el.tagName === 'INPUT'")
+    typeable = trigger if is_input else trigger.locator("input").first
+    await typeable.press_sequentially(value, delay=20)
 
     option = root.locator('[role="option"]').filter(
         has_text=re.compile(re.escape(value), re.IGNORECASE)
@@ -157,9 +177,7 @@ async def select_combobox(root: FormRoot, trigger_selector: str, value: str) -> 
         await option.wait_for(state="visible", timeout=COMBOBOX_OPTION_TIMEOUT_MS)
         await option.click()
     except PlaywrightTimeoutError as err:
-        raise FieldNotFound(
-            f"no combobox option matched {value!r} for {trigger_selector!r}"
-        ) from err
+        raise FieldNotFound(f"no combobox option matched {value!r}") from err
 
 
 async def upload_resume(root: FormRoot, path: str) -> None:

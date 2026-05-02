@@ -28,7 +28,7 @@ async def test_select_combobox_picks_matching_option() -> None:
         try:
             page = await browser.new_page()
             await _load_fixture(page)
-            await select_combobox(page, "#combo", "I am authorized")
+            await select_combobox(page, page.locator("#combo"), "I am authorized")
             selected = await page.locator("#selected").text_content()
             assert selected is not None
             assert "Yes, I am authorized to work in this country" in selected
@@ -43,7 +43,7 @@ async def test_select_combobox_is_case_insensitive() -> None:
         try:
             page = await browser.new_page()
             await _load_fixture(page)
-            await select_combobox(page, "#combo", "REQUIRE SPONSORSHIP")
+            await select_combobox(page, page.locator("#combo"), "REQUIRE SPONSORSHIP")
             selected = await page.locator("#selected").text_content()
             assert selected is not None
             assert "No, I require sponsorship" in selected
@@ -59,6 +59,8 @@ async def test_select_combobox_raises_when_no_option_matches() -> None:
             page = await browser.new_page()
             await _load_fixture(page)
             with pytest.raises(FieldNotFound, match="no combobox option matched"):
-                await select_combobox(page, "#combo", "completely-unmatched-text")
+                await select_combobox(
+                    page, page.locator("#combo"), "completely-unmatched-text"
+                )
         finally:
             await browser.close()
