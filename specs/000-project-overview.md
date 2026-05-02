@@ -68,3 +68,4 @@ The agent runs against any 4 of the take-home's sample Greenhouse URLs (covering
 - [ ] Will any sample posting be behind Cloudflare? Detect at runtime; fail-fast 503 if so.
 - [ ] Default LLM model — Claude Haiku for cost. Make configurable via env.
 - [ ] Should the demo show submission, or just pre-submit? Pre-submit on a live posting is safer; record `dry_run=false` against a personal Greenhouse trial board only.
+- [ ] How to handle markdown resumes? Convert to PDF on the fly, or render to HTML and upload? Decide in Spec 002. Greenhouse only accepts PDF/DOC/DOCX uploads, so a markdown payload needs conversion somewhere — most likely a markdown → HTML → PDF step (e.g. weasyprint or markdown-pdf).

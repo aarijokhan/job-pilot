@@ -85,6 +85,9 @@ POST /apply
 - [ ] Use FastAPI `lifespan` to share one Playwright instance across requests, or launch per-request? → Lifespan; faster, fine for v1.
 - [ ] ULID vs UUID4 for `run_id`? → ULID, sortable by time which helps when scanning `artifacts/` directory.
 
+## Implementation note
+- The original target URL (Thumbtack jid 7746391) was closed by 2026-05-02 — Greenhouse redirects to `?error=true`. Replaced with `https://job-boards.greenhouse.io/modernhealth/jobs/8465250002`. Greenhouse selectors verified identical (`#first_name`, `#last_name`, `#email`, `#phone`, single `input[type="file"]`).
+
 ---
 
 After this spec is implemented, the next spec (`002-form-shapes.md`) extends the adapter to handle the iframe-embedded URLs (Playlist, Instacart, Tucows) and the EU subdomain.
