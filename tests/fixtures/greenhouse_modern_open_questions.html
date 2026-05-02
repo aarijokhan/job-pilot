@@ -8,17 +8,21 @@
   <!--
     Stub form covering enumerate_open_questions' filter rules.
 
-    Five candidates SHOULD be returned:
+    Four textareas SHOULD be returned:
       q_ends_with_q     — ends with "?"
       q_describe        — starts with question word "Describe"
       q_required_prose  — required + prose label > 50 chars
       q_technical       — ends with "?", and label has "engineering"
                           → max_words = 200
-      q_text_input      — text input (not textarea), ends with "?"
 
-    Two candidates SHOULD be filtered (label-shape rules don't fire):
+    Two textareas SHOULD be filtered (label-shape rules don't fire):
       q_short           — short label, not required, no question word
       q_required_short  — required but label too short
+
+    One text input SHOULD be excluded — DOM signal honors textareas-only
+    after gate-6 fabrication-trap finding (see spec 003 Implementation
+    findings):
+      q_text_input      — text input with question label; never a candidate
 
     Six candidates SHOULD be excluded by OPEN_QUESTION_EXCLUSIONS even
     though their labels are question-shaped:

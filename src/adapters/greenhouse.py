@@ -308,18 +308,26 @@ def _max_words_for(label: str) -> int:
 
 
 async def enumerate_open_questions(root: FormRoot) -> list[OpenQuestion]:
-    """Find textareas + text inputs whose labels look like open-ended questions.
+    """Find textareas whose labels look like open-ended questions.
 
     Two-step: first drop any candidate matching `OPEN_QUESTION_EXCLUSIONS`
-    (standard fields, cover-letter, demographic section, comboboxes, LinkedIn,
-    invisible reCAPTCHA), then keep only those whose label passes the
-    shape filter (ends with `?`, starts with a question word, or is required
-    AND prose-shaped >50 chars).
+    (cover-letter, demographic section, comboboxes, LinkedIn, invisible
+    reCAPTCHA), then keep only those whose label passes the shape filter
+    (ends with `?`, starts with a question word, or is required AND
+    prose-shaped >50 chars).
+
+    Candidates are textareas only. Single-line text inputs were tried initially
+    but produced a fabrication trap on Modern Health's "How did you hear about
+    this job?" — the LLM correctly refused to invent a source. The DOM signal
+    is doing real work: textareas mean "expect substantive narrative", text
+    inputs mean "expect short factual answer". Routing factual questions to
+    the LLM leads to hallucination or refusal; honoring the DOM signal avoids
+    both. See spec 003 Implementation findings (gate 6).
 
     Per the implementation note: errs on the side of under-detection — better
     to skip a real question than to LLM-fill a field that shouldn't be touched.
     """
-    candidates = await root.locator("textarea, input[type='text']").all()
+    candidates = await root.locator("textarea").all()
     questions: list[OpenQuestion] = []
     exclusions = list(OPEN_QUESTION_EXCLUSIONS)
     for el in candidates:
@@ -343,8 +351,19 @@ async def enumerate_open_questions(root: FormRoot) -> list[OpenQuestion]:
     return questions
 
 
+OPEN_QUESTION_FILL_TIMEOUT_MS = 60_000
+
+
 async def fill_open_question(question: OpenQuestion, answer: str) -> None:
-    """Type the answer into the question's textarea/input via the human pattern."""
+    """Type the answer into the question's textarea via the human pattern.
+
+    The 60s timeout on `press_sequentially` is a defensive upper bound: a
+    200-word answer at 20ms/char is ~24s of typing, well past Playwright's
+    15s default. The realistic upper bound is whatever the LLM produces under
+    the max_words cap; 60s leaves headroom without masking real hangs.
+    """
     await question.locator.click()
-    await question.locator.press_sequentially(answer, delay=20)
+    await question.locator.press_sequentially(
+        answer, delay=20, timeout=OPEN_QUESTION_FILL_TIMEOUT_MS
+    )
     await question.locator.press("Tab")

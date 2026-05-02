@@ -35,17 +35,24 @@ async def test_enumerate_open_questions_matches_filter_and_exclusion_rules() -> 
     ids = {row[0] for row in triples}
     by_id = {row[0]: row for row in triples}
 
-    # Each label-shape rule fires positively.
+    # Each label-shape rule fires positively (textareas only).
     assert "q_ends_with_q" in ids, "ends-with-? rule should fire"
     assert "q_describe" in ids, "starts-with-question-word rule should fire"
     assert "q_required_prose" in ids, "required + prose >50 rule should fire"
     assert "q_technical" in ids, "ends-with-? on a textarea should fire"
-    assert "q_text_input" in ids, "shape filter applies to text inputs too"
 
     # Label-shape filter rejects when no rule matches.
     assert "q_short" not in ids, "short label without question word must be filtered"
     assert "q_required_short" not in ids, (
         "required without prose length must be filtered"
+    )
+
+    # Text inputs are NEVER candidates — DOM signal honored. Even if the
+    # label is question-shaped, the text-input candidate is dropped before
+    # the shape filter runs. Catches the Modern Health "How did you hear
+    # about this job?" fabrication trap surfaced at gate 6.
+    assert "q_text_input" not in ids, (
+        "text inputs must be filtered regardless of label shape"
     )
 
     # Each exclusion category drops candidates even with question-shaped labels.
