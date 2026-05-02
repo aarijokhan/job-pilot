@@ -72,3 +72,34 @@ bash scripts/try.sh                        # send a sample POST /apply
 5. Run `pytest -m "not e2e"` and `mypy src` before saying done.
 6. Never commit `.env`, API keys, or `artifacts/` contents.
 7. Never set `dry_run=false` against any URL in the take-home's sample list.
+
+## Git commit conventions
+
+Every commit should be a single coherent unit a reviewer would expect to see in one PR. If the summary line needs more than one verb, split the commit.
+
+**Format:**
+- First line: `<type>(<scope>): <short summary>` — under 72 chars, imperative mood
+- Blank line
+- Body: explain the *why*, not just the *what*. The diff already shows what changed. Skip the body for trivial commits (typos, formatting); use it for anything load-bearing.
+
+**Types:**
+- `feat:` — new functionality
+- `fix:` — bug fix
+- `docs:` — documentation only (specs, ADRs, README, CLAUDE.md)
+- `test:` — adding or modifying tests
+- `chore:` — tooling, dependencies, scaffolding, no production code change
+- `refactor:` — code change that neither adds features nor fixes bugs
+
+**Scope (optional but encouraged):** the area of the codebase, e.g. `(api)`, `(adapter)`, `(orchestrator)`, `(spec)`, `(adr-0003)`.
+
+**Rules:**
+- Spec files commit separately from the code that implements them. The sequence "docs(spec): write spec NNN" → "feat: implement spec NNN" demonstrates spec-driven development in the history.
+- ADRs commit separately from the code they justify. Same reason.
+- Never commit experimental code that didn't ship. Use `git stash` or branches. The history shows what was built, not every dead end.
+- Never commit `.env`, `__pycache__/`, `.DS_Store`, or anything in `artifacts/` other than `.gitkeep`.
+- Don't auto-commit. Always wait for me to say "commit this" or similar before running `git commit`.
+
+**Workflow when I ask you to commit work:**
+1. `git status` first — show me what's about to be committed.
+2. If there's more than one logical unit in the staged changes, propose a sequence of commits and wait for approval.
+3. After commit, run `git log --oneline -5` so I can verify the message rendered correctly.
