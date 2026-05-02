@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 from playwright.async_api import async_playwright
 
+from src.agent.llm import LLMClient, make_provider
 from src.agent.orchestrator import apply as run_apply
 from src.api.schemas import Applicant, ApplyRequest
+from src.config import get_settings
 
 # Original brief URL (jobs/4807710101) returned ?error=true on 2026-05-02 —
 # the posting was closed, same pattern as Thumbtack in spec 001. Swapped to a
@@ -39,8 +41,9 @@ async def test_eu_subdomain_dry_run_reaches_pre_submit() -> None:
         dry_run=True,
     )
 
+    llm_client = LLMClient(make_provider(get_settings()))
     async with async_playwright() as pw:
-        resp = await run_apply(req, pw)
+        resp = await run_apply(req, pw, llm_client)
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"

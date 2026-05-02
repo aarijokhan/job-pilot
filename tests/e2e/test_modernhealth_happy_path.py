@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 from playwright.async_api import async_playwright
 
+from src.agent.llm import LLMClient, make_provider
 from src.agent.orchestrator import apply as run_apply
 from src.api.schemas import Applicant, ApplyRequest
+from src.config import get_settings
 
 MODERNHEALTH_URL = "https://job-boards.greenhouse.io/modernhealth/jobs/8465250002"
 RESUME_PATH = "./examples/sample_resume.pdf"
@@ -35,8 +37,9 @@ async def test_modernhealth_dry_run_reaches_pre_submit() -> None:
         dry_run=True,
     )
 
+    llm_client = LLMClient(make_provider(get_settings()))
     async with async_playwright() as pw:
-        resp = await run_apply(req, pw)
+        resp = await run_apply(req, pw, llm_client)
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"

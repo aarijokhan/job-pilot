@@ -7,14 +7,19 @@ from ulid import ULID
 
 from src.adapters import greenhouse
 from src.agent.browser import new_context
+from src.agent.llm import LLMClient
 from src.agent.logger import get_run_logger
 from src.api.schemas import ApplyRequest, ApplyResponse
-from src.exceptions import AgentError
+from src.exceptions import AgentError, LLMError
 
 ARTIFACTS_DIR = Path("artifacts")
 
 
-async def apply(req: ApplyRequest, playwright: Playwright) -> ApplyResponse:
+async def apply(
+    req: ApplyRequest,
+    playwright: Playwright,
+    llm_client: LLMClient | None,
+) -> ApplyResponse:
     run_id = str(ULID())
     log = get_run_logger(run_id)
     started = time.monotonic()
@@ -48,6 +53,31 @@ async def apply(req: ApplyRequest, playwright: Playwright) -> ApplyResponse:
             duration_ms=_ms(step_started),
         )
 
+        questions_answered = 0
+        if llm_client is not None:
+            questions = await greenhouse.enumerate_open_questions(root)
+            for question in questions:
+                step_started = time.monotonic()
+                try:
+                    answer = await llm_client.answer_question(
+                        question.label, req.applicant, max_words=question.max_words
+                    )
+                    await greenhouse.fill_open_question(question, answer)
+                    questions_answered += 1
+                    log.info(
+                        "answered",
+                        step="answer_question",
+                        label_preview=question.label[:80],
+                        duration_ms=_ms(step_started),
+                    )
+                except LLMError as err:
+                    log.warning(
+                        "llm_failed",
+                        step="answer_question",
+                        label_preview=question.label[:80],
+                        err=str(err),
+                    )
+
         step_started = time.monotonic()
         await greenhouse.upload_resume(root, str(resume.resolve()))
         log.info("uploaded", step="upload_resume", duration_ms=_ms(step_started))
@@ -68,6 +98,7 @@ async def apply(req: ApplyRequest, playwright: Playwright) -> ApplyResponse:
         run_id=run_id,
         stopped_at=stopped_at,
         fields_filled=fields_filled,
+        questions_answered=questions_answered,
         duration_ms=duration_ms,
         screenshot_path=str(screenshot_path),
     )

@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 from playwright.async_api import async_playwright
 
+from src.agent.llm import LLMClient, make_provider
 from src.agent.orchestrator import apply as run_apply
 from src.api.schemas import Applicant, ApplyRequest
+from src.config import get_settings
 
 TRANSCARENT_URL = (
     "https://boards.greenhouse.io/transcarent/jobs/5842527004?gh_jid=5842527004"
@@ -36,8 +38,9 @@ async def test_legacy_domain_dry_run_reaches_pre_submit() -> None:
         dry_run=True,
     )
 
+    llm_client = LLMClient(make_provider(get_settings()))
     async with async_playwright() as pw:
-        resp = await run_apply(req, pw)
+        resp = await run_apply(req, pw, llm_client)
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
