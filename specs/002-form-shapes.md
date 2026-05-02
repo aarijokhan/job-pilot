@@ -9,7 +9,7 @@ Spec 001 hits one Modern Greenhouse URL with one strategy. The take-home's sampl
 | Family | Host pattern | Sample |
 |---|---|---|
 | Direct | `job-boards.greenhouse.io/{co}/jobs/{jid}` | Modern Health (Spec 001) |
-| Iframe-embedded | company URL with `?gh_jid={jid}` rendering a GH `<iframe>` | Playlist, Instacart, Tucows |
+| Iframe-embedded | company URL with `?gh_jid={jid}` rendering a GH `<iframe>` | Tucows (the only `?gh_jid=` sample that actually iframes — see "Open questions") |
 | EU subdomain | `job-boards.eu.greenhouse.io/{co}/jobs/{jid}` | Valtech |
 | Legacy | `boards.greenhouse.io/{co}/jobs/{jid}` | Transcarent |
 
@@ -41,22 +41,21 @@ Spec 002 makes the adapter shape-aware on two axes — **URL family** (which det
   - Add `FormRoot = Page | Frame` type alias.
   - Add `async def detect_platform(root: FormRoot) -> Literal["classic", "modern"]`.
   - Add `async def resolve_form_root(page: Page) -> FormRoot`.
-  - Change `fill_basic_fields(page, applicant)` → `fill_basic_fields(root, applicant)`. Internally: `platform = await detect_platform(root)`; branch text-input strategy. **Note:** the Modern strategy (`press_sequentially` + `Tab`) works on Classic too, so the Classic branch is a small optimisation (`root.fill(sel, value)`) rather than a correctness fix. We document and ship the dispatch anyway because (a) ADR-0003 commits to the pattern, (b) Spec 003's dropdown branch will be a correctness fix and reuses the same dispatch shape, (c) per-character typing on Classic compounds across a fleet.
+  - Change `fill_basic_fields(page, applicant)` → `fill_basic_fields(root, applicant)`. Uses the Modern strategy (`press_sequentially` + `Tab`) unconditionally for now. `detect_platform` is still called so the dispatch infrastructure is exercised end-to-end, but the return value is intentionally discarded — see the implementation note below.
   - Same signature change for `upload_resume(root, path)` and `click_submit(root)`. Neither needs a platform branch.
 - `src/agent/orchestrator.py`
   - One new line after `page.goto(...)`: `root = await greenhouse.resolve_form_root(page)`.
   - All three adapter calls take `root`. Screenshot still uses `page`.
 - `tests/fixtures/`
-  - `greenhouse_classic.html` — saved snapshot of one Classic application page.
-  - `greenhouse_modern.html` — saved snapshot of Modern Health (current e2e target).
+  - `greenhouse_modern.html` — hand-rolled minimal stub carrying both Modern signals (`data-discover` on the form, `remix-css-*` on a link). Asserts positive Modern detection.
+  - `greenhouse_no_signals.html` — hand-rolled minimal stub with neither signal. Asserts the safety default (`"modern"`). Named for what it tests, not for "Classic" — there is no positive Classic signal, so a separate "classic fixture" would imply a code distinction the adapter doesn't make.
 - `tests/unit/test_platform_detection.py` (new)
-  - `detect_platform` returns `"classic"` for the classic snapshot, `"modern"` for the modern one.
-  - Negative case: stripped HTML with neither signal defaults to `"modern"` (the conservative path; the Modern strategy works on Classic pages too, so unknown variants fail safe rather than silently wrong-strategy).
+  - `detect_platform` returns `"modern"` for the Modern fixture (positive detection) and `"modern"` for the no-signals fixture (safety default). Both assertions are `"modern"` by design: there is no positive Classic signal to assert against — see the implementation note below.
 - `tests/e2e/`
-  - `test_iframe_embedded_dry_run.py` — one `?gh_jid=` URL (Playlist 4624518006 is the smallest payload of the three).
-  - `test_eu_subdomain_dry_run.py` — Valtech 4807710101.
+  - `test_iframe_embedded_dry_run.py` — Tucows 7664050003. Originally planned against Playlist (smallest payload of the three `?gh_jid=` samples), but probing showed Playlist and Instacart don't actually iframe-embed Greenhouse — Tucows is the only sample that does. See "Open questions".
+  - `test_eu_subdomain_dry_run.py` — Valtech. Brief's `4807710101` was closed by 2026-05-02 (`?error=true`, same shape as Thumbtack in spec 001); swapped to live `4770631101` on the same EU host.
   - `test_legacy_domain_dry_run.py` — Transcarent 5842527004.
-  - Each asserts the same shape as Spec 001's e2e: `status="success"`, `stopped_at="pre_submit"`, `fields_filled >= 4`, screenshot exists.
+  - Each asserts the same shape as Spec 001's e2e: `status="success"`, `stopped_at="pre_submit"`, `fields_filled == 4`, screenshot exists.
 
 ### Detection logic
 ```python
@@ -78,19 +77,34 @@ async def detect_platform(root: FormRoot) -> Literal["classic", "modern"]:
 
 ### Iframe resolution
 ```python
+GREENHOUSE_IFRAME_SELECTOR = (
+    'iframe[src^="https://job-boards.greenhouse.io/"], '
+    'iframe[src^="https://boards.greenhouse.io/"], '
+    'iframe[src^="https://job-boards.eu.greenhouse.io/"]'
+)
+IFRAME_ATTACH_TIMEOUT_MS = 5_000
+
+
 async def resolve_form_root(page: Page) -> FormRoot:
-    iframe = page.locator('iframe[src*="greenhouse.io"]').first
-    if await iframe.count() == 0:
+    iframe = page.locator(GREENHOUSE_IFRAME_SELECTOR).first
+    try:
+        await iframe.wait_for(state="attached", timeout=IFRAME_ATTACH_TIMEOUT_MS)
+    except PlaywrightTimeoutError:
         return page
     handle = await iframe.element_handle()
+    if handle is None:
+        return page
     frame = await handle.content_frame()
     if frame is None:
-        return page  # iframe present but content not yet attached; fall back
+        return page
     await frame.wait_for_load_state("domcontentloaded")
     return frame
 ```
 
-The iframe path is chosen by DOM inspection, not URL parsing, so a future host that embeds GH the same way works without code change.
+Two non-obvious choices the implementation forced:
+
+1. **Host-prefix selector, not substring.** The original spec draft used `iframe[src*="greenhouse.io"]`. That false-positives on third-party iframes whose `src` includes a URL-encoded `parent=…greenhouse.io…` fragment — Modern Health embeds a Google API proxy iframe of exactly that shape, which would otherwise be picked as the form root. Anchoring on the host prefix and comma-listing the three known Greenhouse hosts is precise without losing the "DOM-detected, not URL-parsed" property: any future page that embeds GH on one of these three hosts still works without a code change.
+2. **Brief `wait_for(state="attached")` instead of an immediate count check.** Greenhouse-embedded pages (Tucows) inject the iframe via parent-page JS *after* `domcontentloaded`, so an immediate count check returns 0 and we'd fall back to `page` incorrectly. The wait resolves immediately when the iframe is already attached, so direct/EU/legacy URLs only pay the full timeout when there's no Greenhouse iframe at all (which is correct — they don't have one). 5s is empirically enough for the Tucows case.
 
 ### EU and legacy domains
 No code branch needed. Both serve the same form HTML as direct `job-boards.greenhouse.io`; the existing selectors and flow apply unchanged once `resolve_form_root` returns the right context (a `Page` in both cases). The only deliverable for these families is the e2e test that proves the assumption.
@@ -110,13 +124,18 @@ No code branch needed. Both serve the same form HTML as direct `job-boards.green
 - Regression: existing Modern Health e2e must still pass with the refactored adapter.
 - `pytest -m "not e2e"` and `mypy src` must pass.
 
-## Open questions
-- [ ] Do we have a known **Classic** Greenhouse URL among the 20 samples? Spec 001's survey didn't classify each. **Action during implementation:** quick spike — `curl` each sample and grep for `data-discover` / `remix-css-`. If at least one Classic URL exists, add a fourth e2e test for it (`test_classic_dry_run.py`). If none exists, document in the spec that Classic is unverified against live samples and rely on the unit fixture for coverage.
-- [ ] Classic HTML fixture source. **Default:** hand-construct a minimal HTML stub with the expected selectors and *no* Modern signals — that's exactly what `detect_platform` needs to assert against, it's small and stable, and it doesn't block implementation on a URL search. **Upgrade if cheap:** if the spike above turns up a real Classic posting, swap the snapshot in for realism. Don't gate the spec on finding one.
-- [ ] Should `resolve_form_root` also `wait_for_selector('form')` before returning? Argument for: avoids a race where `detect_platform` runs before the form is in the DOM. Argument against: the orchestrator's next call (`fill_basic_fields`) will wait on its own selectors and surface a clearer error. Defer; revisit if flaky.
+## Open questions / findings during implementation
+
+- **Classic-URL spike was inconclusive.** The planned `curl + grep` sweep across all 12 direct URLs returned only one apparent CLASSIC (Grammarly), but inspection showed Grammarly's response was a 12KB SPA shell with no form HTML at all — the absence of Modern markers reflects the page being JS-rendered, not actually being Classic. Reliable per-URL classification would require booting a browser per URL, which exceeded the spike budget. No Classic e2e was added; Classic is unverified against live samples and the no-signals unit fixture remains the only Classic-adjacent coverage.
+- **Two of the three `?gh_jid=` samples are not iframe-embedded.** Probing Playlist, Instacart, and Tucows: only Tucows embeds the form via `<iframe src="https://job-boards.greenhouse.io/embed/job_app?…">`. Playlist's parent page never reaches `networkidle` (heavy JS, can't probe cheaply); Instacart's parent page surfaces zero Greenhouse iframes. The brief's grouping of all three as one family is at least loose — they may use different rendering shapes (JS-injected inline form, deferred fetch, click-to-reveal). Tucows is the iframe e2e target; Playlist and Instacart need a separate spec.
+- **Iframe selector is host-prefix, not substring.** Documented above in "Iframe resolution" — Modern Health embeds a Google API proxy iframe with `parent=…greenhouse.io…` in its src, which the original substring selector false-positively matched.
 
 ## Implementation note
-This spec deliberately ships the platform-dispatch refactor even though the text-input branch is a near no-op. The shape is the deliverable. Spec 003 plugs dropdown handling into the same dispatch with no additional refactoring cost.
+Spec 002 keeps `detect_platform`'s dispatch shape in place but doesn't branch on it yet — there is no positive Classic signal to trigger a Classic branch, and inventing one (e.g. "absence of Modern markers means Classic") would conflict with the safety default we explicitly chose: unknowns return `"modern"` because the Modern strategy works on real Classic pages too. A "classic" return value is therefore unreachable in spec 002, so a Classic dispatch branch in `fill_basic_fields` would be dead code.
+
+`detect_platform` is still called inside `fill_basic_fields` and its result intentionally discarded. The function is fully exercised end-to-end (it's covered by the unit fixtures) and the dispatch site is a one-line edit away from being load-bearing.
+
+Spec 003 adds the positive Classic signal — native `<select>` vs `role="combobox"` — when dropdown handling makes the branch correctness-relevant, and at that point `fill_basic_fields` (and the new dropdown helpers) start branching on the return value.
 
 ---
 

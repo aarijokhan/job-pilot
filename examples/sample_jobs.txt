@@ -24,7 +24,7 @@ https://instacart.careers/job/?gh_jid=7769924                                 # 
 https://tucows.com/careers/jobs?gh_jid=7664050003                             # Tucows Inc. — Principal Engineer, Product Development
 
 ## EU subdomain (job-boards.eu.greenhouse.io)
-https://job-boards.eu.greenhouse.io/valtech/jobs/4807710101       # Valtech — Product Owner
+https://job-boards.eu.greenhouse.io/valtech/jobs/4807710101       # Valtech — Product Owner  [CLOSED 2026-05-02] — EU e2e uses live valtech/jobs/4770631101
 
 ## Legacy (boards.greenhouse.io)
 https://boards.greenhouse.io/transcarent/jobs/5842527004?gh_jid=5842527004    # Transcarent — Senior Product Manager, Identity & Eligibility
