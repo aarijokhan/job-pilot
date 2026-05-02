@@ -27,6 +27,7 @@ async def test_modernhealth_dry_run_reaches_pre_submit() -> None:
         applicant=Applicant(
             first_name="Jane",
             last_name="Doe",
+            preferred_first_name="Janie",
             email="jane@example.com",
             phone="+15551234567",
         ),
@@ -39,5 +40,7 @@ async def test_modernhealth_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
+    # Modern Health doesn't have a preferred_name input, so the optional
+    # fill-conditionally rule must skip cleanly — we still expect 4.
     assert resp.fields_filled == 4
     assert Path(resp.screenshot_path).is_file()

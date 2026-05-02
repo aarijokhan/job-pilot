@@ -1,0 +1,47 @@
+"""End-to-end test against an iframe-embedded Greenhouse posting (Tucows).
+
+Marked `e2e` — skipped by `pytest -m "not e2e"`. Run manually:
+
+    uv run pytest -m e2e tests/e2e/test_iframe_embedded_dry_run.py
+
+Verifies `resolve_form_root` correctly picks up the Greenhouse iframe when
+the parent URL is a company careers page using `?gh_jid=`. Tucows embeds the
+form via `job-boards.greenhouse.io/embed/job_app?...` in an `<iframe>`, which
+is the canonical iframe-embed shape. The other two `?gh_jid=` samples in the
+take-home brief (Playlist, Instacart) turned out NOT to be iframe-embedded —
+see specs/002-form-shapes.md "Open questions" for the breakdown.
+"""
+
+from pathlib import Path
+
+import pytest
+from playwright.async_api import async_playwright
+
+from src.agent.orchestrator import apply as run_apply
+from src.api.schemas import Applicant, ApplyRequest
+
+TUCOWS_URL = "https://tucows.com/careers/jobs?gh_jid=7664050003"
+RESUME_PATH = "./examples/sample_resume.pdf"
+
+
+@pytest.mark.e2e
+async def test_iframe_embedded_dry_run_reaches_pre_submit() -> None:
+    req = ApplyRequest(
+        job_url=TUCOWS_URL,
+        applicant=Applicant(
+            first_name="Jane",
+            last_name="Doe",
+            email="jane@example.com",
+            phone="+15551234567",
+        ),
+        resume_path=RESUME_PATH,
+        dry_run=True,
+    )
+
+    async with async_playwright() as pw:
+        resp = await run_apply(req, pw)
+
+    assert resp.status == "success"
+    assert resp.stopped_at == "pre_submit"
+    assert resp.fields_filled == 4
+    assert Path(resp.screenshot_path).is_file()
