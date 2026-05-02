@@ -14,6 +14,10 @@ uv run playwright install chromium         # one-time browser install
 cp .env.example .env                       # paste your Anthropic or OpenAI key
 ```
 
+The Chromium install is required to run any tests, not just the live e2e
+suite — the unit tests for `detect_platform` load fixture HTML into a real
+Playwright Page so they exercise the same DOM API as production code.
+
 ## Run
 
 ```bash
