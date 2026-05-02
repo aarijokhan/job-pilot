@@ -8,6 +8,7 @@ class Applicant(BaseModel):
     last_name: str = Field(min_length=1)
     email: EmailStr
     phone: str = Field(min_length=1)
+    preferred_first_name: str | None = None
 
 
 class ApplyRequest(BaseModel):

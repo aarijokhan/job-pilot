@@ -3,6 +3,7 @@
   "applicant": {
     "first_name": "Jane",
     "last_name": "Doe",
+    "preferred_first_name": "Janie",
     "email": "jane@example.com",
     "phone": "+15551234567"
   },
