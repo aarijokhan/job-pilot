@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Combobox fixture</title>
+  <style>
+    [hidden] { display: none; }
+    [role="option"] { padding: 4px 8px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <!--
+    Minimal stub matching the react-select DOM contract that select_combobox
+    relies on: a clickable container with role="combobox", a typeable input
+    inside it, and role="option" items that become visible after the trigger
+    is activated. Click on any option records the chosen text in #selected so
+    the test can assert what landed.
+  -->
+  <div id="combo">
+    <div role="combobox" aria-haspopup="listbox" tabindex="0">
+      <input type="text" role="combobox" aria-autocomplete="list" />
+    </div>
+    <ul role="listbox" hidden>
+      <li role="option">Yes, I am authorized to work in this country</li>
+      <li role="option">No, I require sponsorship</li>
+      <li role="option">Yes, I have a current work visa</li>
+    </ul>
+  </div>
+
+  <div id="selected"></div>
+
+  <script>
+    const combo = document.getElementById('combo');
+    const listbox = combo.querySelector('ul[role="listbox"]');
+    combo.addEventListener('click', () => {
+      listbox.hidden = false;
+    });
+    listbox.addEventListener('click', (event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.matches('li[role="option"]')) {
+        document.getElementById('selected').textContent = target.textContent;
+        listbox.hidden = true;
+      }
+    });
+  </script>
+</body>
+</html>

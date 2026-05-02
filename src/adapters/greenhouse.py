@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Literal, TypeAlias
 
@@ -5,9 +6,10 @@ from playwright.async_api import Frame, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.api.schemas import Applicant
-from src.exceptions import AgentError
+from src.exceptions import AgentError, FieldNotFound
 
 UPLOAD_CONFIRM_TIMEOUT_MS = 30_000
+COMBOBOX_OPTION_TIMEOUT_MS = 5_000
 
 FormRoot: TypeAlias = Page | Frame
 
@@ -19,6 +21,11 @@ SELECTORS: dict[str, str] = {
     "preferred_first_name": "#preferred_name",
     "resume_input": 'input[type="file"]',
     "submit": 'button[type="submit"]',
+    # Combobox triggers vary across employers; the two patterns below cover the
+    # known shapes in the sample set. The combobox helper uses these as the
+    # outer container; it then locates the typeable input inside.
+    "location_city": '[name="job_application[location_city]"], #candidate-location',
+    "work_authorization": '[name*="authorized"], [aria-label*="authorized"]',
 }
 
 
@@ -111,6 +118,48 @@ async def _type_into(root: FormRoot, selector: str, value: str) -> None:
     await locator.click()
     await locator.press_sequentially(value, delay=20)
     await locator.press("Tab")
+
+
+async def select_combobox(root: FormRoot, trigger_selector: str, value: str) -> None:
+    """Drive a react-select-style combobox: click trigger, type to filter, click option.
+
+    Works for both autocomplete-list (server-filtered, e.g. location_city) and
+    static-options (client-filtered, e.g. work_authorization) shapes — both
+    surface the same DOM contract: a `role="combobox"` trigger that, when
+    clicked, exposes one or more `role="option"` items elsewhere in the form.
+
+    `value` is matched case-insensitively against rendered option text via
+    substring. Callers should pass a value specific enough to disambiguate when
+    multiple options share a prefix (e.g. "I am authorized" rather than "Yes"
+    when both "Yes, I am authorized" and "Yes, I require sponsorship" exist).
+
+    Raises `FieldNotFound` if the trigger is missing or no option matches.
+    """
+    trigger = root.locator(trigger_selector).first
+    try:
+        await trigger.click()
+    except PlaywrightTimeoutError as err:
+        raise FieldNotFound(
+            f"combobox trigger not found: {trigger_selector!r}"
+        ) from err
+
+    # react-select renders a typeable input inside the trigger; some variants
+    # use role="combobox" on the input, others rely on the outer container.
+    combobox_input = trigger.locator('input[role="combobox"]').or_(
+        trigger.locator("input").first
+    )
+    await combobox_input.press_sequentially(value, delay=20)
+
+    option = root.locator('[role="option"]').filter(
+        has_text=re.compile(re.escape(value), re.IGNORECASE)
+    ).first
+    try:
+        await option.wait_for(state="visible", timeout=COMBOBOX_OPTION_TIMEOUT_MS)
+        await option.click()
+    except PlaywrightTimeoutError as err:
+        raise FieldNotFound(
+            f"no combobox option matched {value!r} for {trigger_selector!r}"
+        ) from err
 
 
 async def upload_resume(root: FormRoot, path: str) -> None:
