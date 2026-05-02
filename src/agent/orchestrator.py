@@ -37,8 +37,10 @@ async def apply(req: ApplyRequest, playwright: Playwright) -> ApplyResponse:
         await page.goto(str(req.job_url), wait_until="domcontentloaded")
         log.info("navigated", step="goto", duration_ms=_ms(step_started))
 
+        root = await greenhouse.resolve_form_root(page)
+
         step_started = time.monotonic()
-        fields_filled = await greenhouse.fill_basic_fields(page, req.applicant)
+        fields_filled = await greenhouse.fill_basic_fields(root, req.applicant)
         log.info(
             "filled",
             step="fill_basic_fields",
@@ -47,13 +49,13 @@ async def apply(req: ApplyRequest, playwright: Playwright) -> ApplyResponse:
         )
 
         step_started = time.monotonic()
-        await greenhouse.upload_resume(page, str(resume.resolve()))
+        await greenhouse.upload_resume(root, str(resume.resolve()))
         log.info("uploaded", step="upload_resume", duration_ms=_ms(step_started))
 
         stopped_at: Literal["pre_submit", "submitted"] = "pre_submit"
         if not req.dry_run:
             step_started = time.monotonic()
-            await greenhouse.click_submit(page)
+            await greenhouse.click_submit(root)
             log.info("submitted", step="click_submit", duration_ms=_ms(step_started))
             stopped_at = "submitted"
 
