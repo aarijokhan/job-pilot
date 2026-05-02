@@ -21,7 +21,11 @@ Spec 003 ships a single `select_combobox` helper, an LLM client with provider di
 - `fill_open_question(root, selector, answer)` reuses the existing `_type_into` pattern. Orchestrator owns the enumerate → answer → fill loop and increments `questions_answered`.
 - `LLMError(AgentError)` lives in `src/exceptions.py`. Provider failures (network, auth, model error) raise `LLMError`; the orchestrator catches and logs, but does NOT abort the run — open-ended questions are best-effort in v1, and a partial pre-submit is more useful than a 500.
 - Unit tests cover: combobox helper against a fixture (positive-match, miss, ambiguous), open-question enumeration (each exclusion + each label-shape rule), LLM cache (same input → cached answer with mocked provider).
-- E2E updates: Modern Health asserts `fields_filled == 5` (4 standard + work_authorization — the form has no `location_city` combobox, see Implementation findings) and `questions_answered >= 1`. Valtech assertions set per gate-5 inspection of its form (likely 5 or 6 depending on whether it has `location_city`). Tucows and Transcarent e2e assertions set per gate-5 inspection (see Test plan).
+- E2E targets (per gate-5 inspection; subject to live verification at gate 6):
+  - Modern Health: `fields_filled == 5` (4 standard + work_authorization), `questions_answered >= 1`.
+  - Valtech: `fields_filled == 5` (4 standard + location_city), `questions_answered == 0`.
+  - Tucows: `fields_filled == 5` (4 standard + work_authorization), `questions_answered == 3`.
+  - Transcarent: `fields_filled == 5` (4 standard + work_authorization), `questions_answered == 0`.
 
 ## Non-goals
 - **EEO "Decline to self-identify" call sites.** The combobox helper handles them mechanically, but the *policy* (always decline, never autofill protected-class data) is a separate concern that lands in spec 004 alongside the rest of bot-mitigation work. Spec 003's exclusion list keeps the orchestrator out of the EEO section entirely.
@@ -185,12 +189,11 @@ Tradeoff: a single universal prompt is simpler than per-question-type templates 
 - `test_llm_cache.py` — wire a fake provider that increments a counter; call `answer_question` twice with same args, assert provider invoked once. Call with different applicant, assert invoked again.
 
 **`tests/e2e/`**
-- Update `test_apply_modern_health_dry_run.py` (spec 001's existing e2e): assert `fields_filled == 5` (4 standard + work_authorization; the form has no `location_city` combobox) and `questions_answered >= 1`.
-- Update `test_eu_subdomain_dry_run.py` (Valtech, from spec 002): same assertions if Valtech's form has the comboboxes; otherwise hold at 5/0 and document.
-- **Tucows and Transcarent: 60-second browser inspection during the implementation spike — open each form, look for `role="combobox"` widgets and question-shaped textareas. Two outcomes:**
-  - **If they have these fields:** update assertions to match (likely 6/1 or 7/2). Becomes part of this spec's deliverable.
-  - **If they don't:** spec affirmatively states "Tucows and Transcarent's forms have no comboboxes or open-ended questions; 5/0 reflects actual form structure, not a coverage gap" and this section is updated to reflect that finding.
-  - This avoids the unchecked-assumption gap that bit spec 002 (Modern Health's form had combobox fields the spec didn't anticipate). Don't ship without the 2-minute look.
+- Update `test_apply_modern_health_dry_run.py` (spec 001's existing e2e): assert `fields_filled == 5`, `questions_answered >= 1`.
+- Update `test_eu_subdomain_dry_run.py` (Valtech, from spec 002): assert `fields_filled == 5`, `questions_answered == 0`.
+- Update `test_iframe_embedded_dry_run.py` (Tucows, from spec 002): assert `fields_filled == 5`, `questions_answered == 3`.
+- Update `test_legacy_domain_dry_run.py` (Transcarent, from spec 002): assert `fields_filled == 5`, `questions_answered == 0`.
+- Inspection completed at gate 5 — see Implementation findings for the per-form breakdown that drove the assertion targets above.
 
 ### Activation of `detect_platform`
 Spec 002 deferred the dispatch because text-field strategy is uniform (Modern strategy works on Classic too). Comboboxes break that: `react-select` requires the click-type-Enter shape; native `<select>` requires `select_option`. Spec 003 wires `detect_platform`'s return value through `fill_standard_fields` so the combobox loop branches correctly. The text-field loop above the branch still ignores the platform — uniform strategy remains correct there.
@@ -240,6 +243,17 @@ The pieces have a forced order because two of them need eyeball verification bef
 - **Gate 2 (combobox against Modern Health).** Original SELECTORS-based design assumed combobox fields had stable `name` or `aria-label` attributes on the input. False on Modern Health: per-employer custom-question inputs have dynamic ids (`question_35724340002`) and the question text lives only on the associated `<label>`, not on the input. Switched to `COMBOBOX_FIELDS: dict[str, str]` mapping payload field → label-text regex, resolved via `get_by_label`. `select_combobox` signature changed accordingly (now takes a `Locator`, not a CSS selector string). The fixture-based unit tests cover the helper's mechanics; the live form proves the label-driven resolution works.
 - **Gate 2 (Modern Health field count).** The form has no `location_city` combobox. Realistic max is 5 fillable fields (4 standard text + work_authorization), not 6 as the original goals bullet assumed. `location_city` payload value is correctly skipped via the fill-conditionally rule when the form lacks the input.
 - **Gate 2 (out-of-scope visible required fields).** Modern Health also requires LinkedIn Profile (text URL), two yes/no screening combos ("5 years Product Marketing", "3 years healthcare"), and one cert-programs textarea. The textarea will be picked up by the open-question pipeline in gate 6. The two yes/no screening combos remain non-wired by spec 003 design — auto-answering yes/no questions about employment qualifications carries misrepresentation risk that auto-answering "why do you want to work here" does not, so spec 003's "per-employer custom screening fields beyond textareas/combos" non-goal is intentionally enforced at the COMBOBOX_FIELDS scope (only `location_city` and `work_authorization` get label patterns).
+- **Gate 5 (Tucows + Transcarent + Valtech inspection).** Sweep findings:
+  - **Tucows** (iframe): 1 work_auth combo (Canada-scoped: "Are you legally authorized to work in Canada for any employer, for up to 37.5 hours per week?") + 3 question-shaped textareas (replaced-manual-process, dev-experience-improvement, AI-tools-prose). Predicted e2e: 5 / 3.
+  - **Transcarent** (legacy): 1 work_auth combo + 0 question-matching textareas. Predicted e2e: 5 / 0.
+  - **Valtech** (EU): 1 location_city combo (`#candidate-location`, label "Location (City)*", matched by `r"city|location"`) + 0 question-matching textareas. Predicted e2e: 5 / 0.
+  - **No form in the verified set has BOTH** location_city and work_authorization. Modern Health/Tucows/Transcarent have work_auth only; Valtech has location_city only. Both COMBOBOX_FIELDS entries are justified across the set, just not on the same form.
+  - **Valtech under-detection (intentional).** Valtech's "Please include your availability and notice period" textarea is filter-rejected by design (not required, no question word, no `?`). Catching availability-style prompts would require a fourth filter rule (optional + prose-shaped) that expands false-positive risk into free-form notes territory. Tradeoff accepted; revisit if a reviewer flags it.
+  - **`g-recaptcha-response` invisible textarea** appears on all four forms. Currently filter-rejected by coincidence (label false-resolves to a standard field). Adding `'[name="g-recaptcha-response"]'` to OPEN_QUESTION_EXCLUSIONS in gate 6 — defensive, self-documenting.
+  - **Tucows work_auth payload caveat.** Tucows' work_auth is Canada-scoped; the payload value "I am authorized" needs to substring-match Tucows' option text. Will surface at live e2e — if it doesn't match, document the payload-vs-form realism finding.
+  - **`r"city|location"` substring-match risk.** Pattern would also match labels containing "Allocation", "Relocation". None present in the verified set; accepted as a v1 watchpoint rather than tightening to `\bcity\b|\blocation\b` preemptively.
+
+- **Out-of-scope observations during gate 5.** Transcarent has education-section combos (`#school--0`, `#degree--0`, `#discipline--0`) with stable labels; not wired in spec 003 (no payload fields for education). Future-spec territory.
 
 ## Implementation note
 Spec 003 finally activates `detect_platform`'s dispatch in `fill_standard_fields`. This was forecast in spec 002's implementation note. The dispatch is now load-bearing for the two combobox callers; the text-field loop above it remains uniform-strategy.
