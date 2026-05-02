@@ -24,9 +24,14 @@ Spec 002 makes the adapter shape-aware on two axes — **URL family** (which det
 - The orchestrator gains exactly one new line after `page.goto(...)`: `root = await greenhouse.resolve_form_root(page)`. All adapter calls take `root`, not `page`. The final screenshot is still taken on `page` (the iframe parent).
 - Unit tests cover `detect_platform` against saved HTML fixtures for both platforms — no network required.
 - E2E tests cover at least one URL from each new family: one iframe URL, the Valtech EU URL, the Transcarent legacy URL. Each marked `@pytest.mark.e2e` (skipped by default).
+- Extend the standard-fields surface beyond Spec 001's four: add `preferred_first_name` as an optional `Applicant` field with a fill-conditionally rule (fill only when both the form has the input *and* the payload has a value; otherwise skip silently).
+
+## A note on `stopped_at="pre_submit"`
+`stopped_at="pre_submit"` is **positional**, not validation-checked: it means the orchestrator stopped before clicking submit, not that the form is in a submittable state. `fields_filled` counts how many fields the adapter wrote successfully, not whether Greenhouse's required-field validation would pass. Real submit-readiness for any of the four sample forms depends on combobox fields (country, location_city, EEO) and per-employer required custom questions (LinkedIn, salary, consent, work-auth, GDPR). Both classes are spec 003+ territory; the e2e tests in this spec verify the adapter's reach to pre-submit, not the form's validity at that point.
 
 ## Non-goals
 - Combobox / `react-select` dropdowns — Spec 003 (dropdowns travel with open-ended questions on the same Modern forms).
+- `location_city` payload field — known requirement, but the underlying input on Valtech is `role="combobox"` with `aria-autocomplete="list"`. It's structurally identical to four other combobox fields in the project (`country` on every form, the EEO dropdowns, the work-authorization dropdown). Spec 003 ships a single combobox helper that handles all five; building a one-off helper here would be duplicative and would need to be torn out.
 - LLM-driven open-ended question answering — Spec 003.
 - Stealth patches, human-behavior tuning — Spec 004.
 - EEO / "Decline to self-identify" handling — Spec 004.
@@ -37,15 +42,20 @@ Spec 002 makes the adapter shape-aware on two axes — **URL family** (which det
 ## Proposed design
 
 ### Files to modify
+- `src/api/schemas.py`
+  - `Applicant` gains `preferred_first_name: str | None = None`. Optional, no validation beyond the type — the adapter decides whether to fill it.
 - `src/adapters/greenhouse.py`
   - Add `FormRoot = Page | Frame` type alias.
   - Add `async def detect_platform(root: FormRoot) -> Literal["classic", "modern"]`.
   - Add `async def resolve_form_root(page: Page) -> FormRoot`.
   - Change `fill_basic_fields(page, applicant)` → `fill_basic_fields(root, applicant)`. Uses the Modern strategy (`press_sequentially` + `Tab`) unconditionally for now. `detect_platform` is still called so the dispatch infrastructure is exercised end-to-end, but the return value is intentionally discarded — see the implementation note below.
+  - After the four required fields, conditionally fill `preferred_first_name` (selector `#preferred_name`). The fill-conditionally rule: skip silently when the payload value is missing OR the form doesn't have the input. Both checks must pass before typing. Increments `fields_filled` only when actually filled.
   - Same signature change for `upload_resume(root, path)` and `click_submit(root)`. Neither needs a platform branch.
 - `src/agent/orchestrator.py`
   - One new line after `page.goto(...)`: `root = await greenhouse.resolve_form_root(page)`.
   - All three adapter calls take `root`. Screenshot still uses `page`.
+- `examples/payload.json`
+  - Adds `preferred_first_name` to the `applicant` block so `bash scripts/try.sh` exercises the conditional fill on forms that have the input (Valtech does; Modern Health doesn't — the conditional skip is what's verified there).
 - `tests/fixtures/`
   - `greenhouse_modern.html` — hand-rolled minimal stub carrying both Modern signals (`data-discover` on the form, `remix-css-*` on a link). Asserts positive Modern detection.
   - `greenhouse_no_signals.html` — hand-rolled minimal stub with neither signal. Asserts the safety default (`"modern"`). Named for what it tests, not for "Classic" — there is no positive Classic signal, so a separate "classic fixture" would imply a code distinction the adapter doesn't make.
