@@ -1,0 +1,30 @@
+# Greenhouse sample URLs from the take-home brief.
+# DO NOT submit applications against these — dry_run=true always.
+
+## Direct (job-boards.greenhouse.io)
+https://job-boards.greenhouse.io/grammarly/jobs/7767680           # Superhuman / Grammarly — Senior Product Manager
+https://job-boards.greenhouse.io/shift4/jobs/5092608007           # Shift4 — Senior Manager, Product & Systems Learning
+https://job-boards.greenhouse.io/geotab/jobs/5041684008           # Geotab — Senior Product Manager, Go App (Remote)
+https://job-boards.greenhouse.io/geotab/jobs/5069030008           # Geotab — Senior Product Manager, Harness Portfolio
+https://job-boards.greenhouse.io/thumbtack/jobs/7746391           # Thumbtack — Senior Product Marketing Manager  [CLOSED 2026-05-02] — replaced by Modern Health
+https://job-boards.greenhouse.io/marqeta/jobs/7724959             # Marqeta — Product Support Engineer
+https://job-boards.greenhouse.io/mqreferrals/jobs/7724957         # MQ Referrals Only — Product Support Engineer
+https://job-boards.greenhouse.io/wavelo/jobs/7683905003           # Wavelo — Principal Engineer, Product Development
+https://job-boards.greenhouse.io/rocketlawyer/jobs/5168904008     # Rocket Lawyer — Technical Product Manager, Customer Data Management
+https://job-boards.greenhouse.io/appdirectraas/jobs/8483919002    # AppDirect (RaaS) — Product Marketing Manager, Engineered Arts
+https://job-boards.greenhouse.io/autotradercanada/jobs/7681994003 # AutoTrader.ca — Product Operations Lead
+https://job-boards.greenhouse.io/modernhealth/jobs/8465250002     # Modern Health — Senior Product Marketing Manager  [e2e target]
+
+## Iframe-embedded (?gh_jid= on company URL)
+https://www.playlist.com/careers/opportunities/4624518006?gh_jid=4624518006   # Playlist — Lead Product Manager
+https://instacart.careers/job/?gh_jid=7747789                                 # Instacart — Senior Product Manager, FoodStorm
+https://instacart.careers/job/?gh_jid=7744298                                 # Instacart — Senior Product Manager, Enterprise Picking & Tools
+https://instacart.careers/job/?gh_jid=7747534                                 # Instacart — Senior Manager, Product and Technology Partnerships
+https://instacart.careers/job/?gh_jid=7769924                                 # Instacart — Senior Product Manager, Fraud & Trust
+https://tucows.com/careers/jobs?gh_jid=7664050003                             # Tucows Inc. — Principal Engineer, Product Development
+
+## EU subdomain (job-boards.eu.greenhouse.io)
+https://job-boards.eu.greenhouse.io/valtech/jobs/4807710101       # Valtech — Product Owner
+
+## Legacy (boards.greenhouse.io)
+https://boards.greenhouse.io/transcarent/jobs/5842527004?gh_jid=5842527004    # Transcarent — Senior Product Manager, Identity & Eligibility
