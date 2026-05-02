@@ -13,7 +13,7 @@ After spec 002, `fill_basic_fields` covers the four required text fields plus op
 Spec 003 ships a single `select_combobox` helper, an LLM client with provider dispatch and response caching, an open-ended question pipeline (enumerate → answer → fill) wired into the orchestrator, and the activation of `detect_platform` for the combobox callers.
 
 ## Goals
-- `select_combobox(root, trigger_selector, value)` lives in `src/adapters/greenhouse.py`. Drives `react-select` widgets via the click-trigger → `press_sequentially` → key-commit pattern. Substring-matches `value` against rendered options (case-insensitive). Raises `FieldNotFound` if the trigger is absent or no option matches.
+- `select_combobox(root, trigger: Locator, value)` lives in `src/adapters/greenhouse.py`. Drives `react-select` widgets via the click-trigger → `press_sequentially` → key-commit pattern. Substring-matches `value` against rendered options (case-insensitive). Raises `FieldNotFound` if the trigger can't be opened or no option matches. Takes a `Locator` (not a CSS string) because per-employer custom-question inputs have dynamic ids — callers resolve the trigger via `get_by_label(<pattern>)` before calling.
 - `Applicant` gains two optional fields: `location_city: str | None` and `work_authorization: str | None`. Both follow the fill-conditionally rule (skip silently when payload value is missing or the form lacks the input).
 - `fill_basic_fields` is renamed to `fill_standard_fields` and absorbs combobox dispatch internally. The orchestrator's call surface stays at one line; the function now branches on detected widget shape per field. `detect_platform` becomes load-bearing: Modern → combobox helper; Classic → `select_option(value=...)`.
 - `src/agent/llm.py` (new) exposes an `LLMProvider` Protocol with `AnthropicProvider` and `OpenAIProvider` implementations, a `make_provider(settings)` factory, and an `LLMClient` that wraps a provider with an in-memory response cache keyed on `(sha256(question), sha256(applicant_payload))`. The `LLMClient` is constructed once in the FastAPI lifespan and held on `app.state.llm_client` — same lifetime shape as the existing `app.state.playwright`. Cache survives across requests within one Uvicorn process so dev-cycle iterations against the same form pay LLM cost once, not per request.
@@ -21,7 +21,7 @@ Spec 003 ships a single `select_combobox` helper, an LLM client with provider di
 - `fill_open_question(root, selector, answer)` reuses the existing `_type_into` pattern. Orchestrator owns the enumerate → answer → fill loop and increments `questions_answered`.
 - `LLMError(AgentError)` lives in `src/exceptions.py`. Provider failures (network, auth, model error) raise `LLMError`; the orchestrator catches and logs, but does NOT abort the run — open-ended questions are best-effort in v1, and a partial pre-submit is more useful than a 500.
 - Unit tests cover: combobox helper against a fixture (positive-match, miss, ambiguous), open-question enumeration (each exclusion + each label-shape rule), LLM cache (same input → cached answer with mocked provider).
-- E2E updates: Modern Health and Valtech e2e tests assert `fields_filled == 6` (4 standard + location_city + work_authorization) and `questions_answered >= 1`. Tucows and Transcarent e2e assertions are set during the implementation spike based on a 60-second browser inspection of their forms (see Test plan).
+- E2E updates: Modern Health asserts `fields_filled == 5` (4 standard + work_authorization — the form has no `location_city` combobox, see Implementation findings) and `questions_answered >= 1`. Valtech assertions set per gate-5 inspection of its form (likely 5 or 6 depending on whether it has `location_city`). Tucows and Transcarent e2e assertions set per gate-5 inspection (see Test plan).
 
 ## Non-goals
 - **EEO "Decline to self-identify" call sites.** The combobox helper handles them mechanically, but the *policy* (always decline, never autofill protected-class data) is a separate concern that lands in spec 004 alongside the rest of bot-mitigation work. Spec 003's exclusion list keeps the orchestrator out of the EEO section entirely.
@@ -43,9 +43,11 @@ Spec 003 ships a single `select_combobox` helper, an LLM client with provider di
 - `Applicant` gains `location_city: str | None = None` and `work_authorization: str | None = None`. Both `str | None`: the payload owner controls the match string; the combobox helper does case-insensitive substring matching against rendered options. Avoids an adapter-side enum-to-phrasing table that would break on Greenhouse phrasing drift.
 
 **`src/adapters/greenhouse.py`**
-- `SELECTORS` gains:
-  - `location_city: '[name="job_application[location_city]"], #candidate-location'` (try both — sample forms vary)
-  - `work_authorization: '[name*="authorized"], [aria-label*="authorized"]'` (label-driven; the field's question wording is consistent across employers but the input id isn't)
+- New `COMBOBOX_FIELDS: dict[str, str]` module constant maps payload field → label-text regex pattern (case-insensitive). Per-employer custom-question inputs have dynamic ids (`question_35724340002`, etc.), so the trigger is resolved via `get_by_label(re.compile(pattern, re.IGNORECASE))` rather than a CSS id selector. Initial entries:
+  - `location_city: r"city|location"`
+  - `work_authorization: r"authoriz"`
+
+  `SELECTORS` (kept for static-id standard fields) is unchanged.
 - New `OPEN_QUESTION_EXCLUSIONS` module constant: a tuple of selector fragments that disqualify an input/textarea from the open-question pipeline. Initial entries:
   ```python
   OPEN_QUESTION_EXCLUSIONS = (
@@ -66,35 +68,37 @@ Spec 003 ships a single `select_combobox` helper, an LLM client with provider di
       await _type_into(root, SELECTORS["preferred_first_name"], applicant.preferred_first_name)
       filled += 1
   platform = await detect_platform(root)
-  for field in ("location_city", "work_authorization"):
+  for field, label_pattern in COMBOBOX_FIELDS.items():
       value = getattr(applicant, field)
       if not value:
           continue
-      sel = SELECTORS[field]
-      if await root.locator(sel).count() == 0:
+      trigger = root.get_by_label(re.compile(label_pattern, re.IGNORECASE)).first
+      if await trigger.count() == 0:
           continue
       if platform == "modern":
-          await select_combobox(root, sel, value)
+          await select_combobox(root, trigger, value)
       else:
-          await root.locator(sel).select_option(label=value)  # classic native select
+          await trigger.select_option(label=value)  # classic native select
       filled += 1
   return filled
   ```
   `detect_platform` is finally load-bearing: spec 002's implementation note pointed exactly here.
-- New `async def select_combobox(root, trigger_selector, value) -> None`:
+- New `async def select_combobox(root, trigger: Locator, value) -> None`:
   ```python
-  trigger = root.locator(trigger_selector).first
-  await trigger.click()
-  # react-select renders the listbox after click; the input role inside is what accepts text
-  combobox_input = trigger.locator('input[role="combobox"]').or_(trigger.locator('input').first)
-  await combobox_input.press_sequentially(value, delay=20)
+  await trigger.click()  # opens the listbox
+  # The trigger may itself be the typeable <input role="combobox"> (Modern
+  # Greenhouse via get_by_label) or an outer wrapper containing one (the
+  # unit-test fixture). Detect and dispatch.
+  is_input = await trigger.evaluate("el => el.tagName === 'INPUT'")
+  typeable = trigger if is_input else trigger.locator("input").first
+  await typeable.press_sequentially(value, delay=20)
   # Listbox options have role="option"; pick the first that contains value (case-insensitive)
   option = root.locator('[role="option"]').filter(has_text=re.compile(re.escape(value), re.I)).first
   try:
       await option.wait_for(state="visible", timeout=5_000)
       await option.click()
   except PlaywrightTimeoutError as err:
-      raise FieldNotFound(f"no combobox option matched {value!r} for {trigger_selector!r}") from err
+      raise FieldNotFound(f"no combobox option matched {value!r}") from err
   ```
   Single helper for both autocomplete-list (location_city: server-filtered) and static-options (work_authorization: client-filtered) shapes. Both surface the same DOM contract (`role="option"` items appear after typing).
 - New `async def enumerate_open_questions(root) -> list[OpenQuestion]`. Returns a list of `(selector, label, max_words)` tuples. Algorithm:
@@ -181,7 +185,7 @@ Tradeoff: a single universal prompt is simpler than per-question-type templates 
 - `test_llm_cache.py` — wire a fake provider that increments a counter; call `answer_question` twice with same args, assert provider invoked once. Call with different applicant, assert invoked again.
 
 **`tests/e2e/`**
-- Update `test_apply_modern_health_dry_run.py` (spec 001's existing e2e): assert `fields_filled == 6` (was 5 after spec 002), `questions_answered >= 1`.
+- Update `test_apply_modern_health_dry_run.py` (spec 001's existing e2e): assert `fields_filled == 5` (4 standard + work_authorization; the form has no `location_city` combobox) and `questions_answered >= 1`.
 - Update `test_eu_subdomain_dry_run.py` (Valtech, from spec 002): same assertions if Valtech's form has the comboboxes; otherwise hold at 5/0 and document.
 - **Tucows and Transcarent: 60-second browser inspection during the implementation spike — open each form, look for `role="combobox"` widgets and question-shaped textareas. Two outcomes:**
   - **If they have these fields:** update assertions to match (likely 6/1 or 7/2). Becomes part of this spec's deliverable.
@@ -206,7 +210,7 @@ This delivers exactly what spec 002's implementation note predicted: "Spec 003 a
 The pieces have a forced order because two of them need eyeball verification before downstream code can rely on them. Follow this sequence:
 
 1. **Combobox helper + unit tests against fixture** — pure code, no live network. Fast feedback.
-2. **`select_combobox` against Modern Health live** — `bash scripts/try.sh` with a payload containing `location_city` and `work_authorization`. Check the screenshot: both comboboxes show committed selections (chip rendered, not just text in input). If react-select needs `keyboard.press("Enter")` instead of `option.click()`, swap now — see open questions.
+2. **`select_combobox` against Modern Health live** — `bash scripts/try.sh` with a payload containing `location_city` and `work_authorization`. Check the screenshot: the work_authorization combobox shows a committed selection (Modern Health has no `location_city`, so that field skips silently). If react-select needs `keyboard.press("Enter")` instead of `option.click()`, swap now — see open questions.
 3. **LLM client + unit tests with a fake provider** — pure code, no real LLM call.
 4. **LLM eyeball gate (NEW — required before wiring into orchestrator).** Run `LLMClient.answer_question` against Modern Health's "why us" question with a sample applicant. Read the output by hand. Reject and tighten the prompt if it:
    - Hallucinates prior employers, projects, or dates
@@ -219,7 +223,7 @@ The pieces have a forced order because two of them need eyeball verification bef
 
 ## Test plan
 - Unit: three new test files (combobox, enumeration, LLM cache). All run without network or browser via fixtures + a fake provider.
-- Manual E2E: `bash scripts/try.sh` against Modern Health with a payload that includes `location_city` and `work_authorization`. Verify the screenshot shows both comboboxes selected and at least one textarea filled with non-empty, non-hallucinated LLM output (per gate 4 above).
+- Manual E2E: `bash scripts/try.sh` against Modern Health with a payload that includes `location_city` and `work_authorization`. Verify the screenshot shows the work_authorization combobox with a committed selection (location_city skips silently — not on Modern Health) and at least one textarea filled with non-empty, non-hallucinated LLM output (per gate 4 above).
 - Automated E2E: updated Modern Health and Valtech e2es; Tucows and Transcarent updated per their inspection outcome. All `@pytest.mark.e2e` (skipped by default).
 - Regression: existing e2es from spec 001 + 002 must still pass after the rename `fill_basic_fields` → `fill_standard_fields`.
 - `pytest -m "not e2e"` and `mypy src` must pass before claiming done.
@@ -228,8 +232,14 @@ The pieces have a forced order because two of them need eyeball verification bef
 - **react-select keyboard sequence — `click → type → Enter` vs `click → type → ArrowDown → Enter`.** The spec ships with click-type-then-click-the-option to avoid keyboard ambiguity, but on some `react-select` versions a `keyboard.press("Enter")` after typing is more reliable than a click (the option's bounding box can shift mid-render). Verify on Modern Health before locking in. If the click-the-option path fails, swap to `combobox_input.press("Enter")` after waiting for the option to be visible.
 - **LLM context richness.** Current prompt receives applicant name + question text only. Should it also receive a role title parsed from the page `<title>` (would help "why us" answers)? Recommendation: skip for v1 — the universal prompt with the "do not invent specifics" guard produces grounded-enough answers, and parsing role titles adds a brittle dependency on Greenhouse page-title format. Surface as a stretch for spec 005.
 - **Caching scope — process-lifetime in-memory.** Cache lives on `app.state.llm_client` (lifespan-scoped, like `app.state.playwright`). Survives across requests within one Uvicorn process; flushed on restart. Persisting to disk was considered and rejected — adds a cache-invalidation surface (applicant change, question-text change, model change) not worth the dev-cycle saved. The Uvicorn-lifetime scope is the right tradeoff: dev iteration against the same form pays LLM cost once per process, and reviewers can flush by restarting the server.
-- **`location_city` selector variance.** The two selectors in the SELECTORS entry (`[name="job_application[location_city]"]` and `#candidate-location`) cover the two known shapes but may not cover all sample forms. If a sample form has a third shape we'll widen the selector, not branch on URL family.
+- **`COMBOBOX_FIELDS` label patterns.** The `r"city|location"` and `r"authoriz"` patterns are deliberately broad first-pass heuristics. If a sample form has a different label phrasing the right move is to widen the pattern (or add an alternation), not to branch per-employer. Verify against Valtech's `location_city` label phrasing in gate 5; tighten if `r"city|location"` false-positives onto something else (e.g. "Country" if it ever shows up under a different label resolution).
 - **Native `<select>` Classic path is unverified live.** The fallback `select_option(label=...)` ships in `fill_standard_fields` but no Classic sample in our verified set exercises it. Documented as a known limitation; if a Classic sample with these fields surfaces in spec 005's URL allow-list work, add an e2e then.
+
+## Implementation findings (recorded as gates execute)
+
+- **Gate 2 (combobox against Modern Health).** Original SELECTORS-based design assumed combobox fields had stable `name` or `aria-label` attributes on the input. False on Modern Health: per-employer custom-question inputs have dynamic ids (`question_35724340002`) and the question text lives only on the associated `<label>`, not on the input. Switched to `COMBOBOX_FIELDS: dict[str, str]` mapping payload field → label-text regex, resolved via `get_by_label`. `select_combobox` signature changed accordingly (now takes a `Locator`, not a CSS selector string). The fixture-based unit tests cover the helper's mechanics; the live form proves the label-driven resolution works.
+- **Gate 2 (Modern Health field count).** The form has no `location_city` combobox. Realistic max is 5 fillable fields (4 standard text + work_authorization), not 6 as the original goals bullet assumed. `location_city` payload value is correctly skipped via the fill-conditionally rule when the form lacks the input.
+- **Gate 2 (out-of-scope visible required fields).** Modern Health also requires LinkedIn Profile (text URL), two yes/no screening combos ("5 years Product Marketing", "3 years healthcare"), and one cert-programs textarea. The textarea will be picked up by the open-question pipeline in gate 6. The two yes/no screening combos remain non-wired by spec 003 design — auto-answering yes/no questions about employment qualifications carries misrepresentation risk that auto-answering "why do you want to work here" does not, so spec 003's "per-employer custom screening fields beyond textareas/combos" non-goal is intentionally enforced at the COMBOBOX_FIELDS scope (only `location_city` and `work_authorization` get label patterns).
 
 ## Implementation note
 Spec 003 finally activates `detect_platform`'s dispatch in `fill_standard_fields`. This was forecast in spec 002's implementation note. The dispatch is now load-bearing for the two combobox callers; the text-field loop above it remains uniform-strategy.
