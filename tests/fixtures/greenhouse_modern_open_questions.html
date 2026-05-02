@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Open questions fixture</title>
+</head>
+<body>
+  <!--
+    Stub form covering enumerate_open_questions' filter rules.
+
+    Five candidates SHOULD be returned:
+      q_ends_with_q     — ends with "?"
+      q_describe        — starts with question word "Describe"
+      q_required_prose  — required + prose label > 50 chars
+      q_technical       — ends with "?", and label has "engineering"
+                          → max_words = 200
+      q_text_input      — text input (not textarea), ends with "?"
+
+    Two candidates SHOULD be filtered (label-shape rules don't fire):
+      q_short           — short label, not required, no question word
+      q_required_short  — required but label too short
+
+    Six candidates SHOULD be excluded by OPEN_QUESTION_EXCLUSIONS even
+    though their labels are question-shaped:
+      cover_letter_text  — name contains "cover_letter"
+      recaptcha          — name="g-recaptcha-response"
+      linkedin_url       — id contains "linkedin"
+      first_name         — id matches "#first_name"
+      combo_q            — role="combobox"
+      demo_q             — descendant of #demographic-section
+  -->
+
+  <label for="q_ends_with_q">Why this team?</label>
+  <textarea id="q_ends_with_q"></textarea>
+
+  <label for="q_describe">Describe a challenging collaboration you led.</label>
+  <textarea id="q_describe"></textarea>
+
+  <label for="q_required_prose">Please tell us about a collaboration that went unexpectedly well or poorly recently.</label>
+  <textarea id="q_required_prose" required></textarea>
+
+  <label for="q_technical">What's your engineering experience with distributed systems?</label>
+  <textarea id="q_technical"></textarea>
+
+  <label for="q_text_input">What's your favorite editor?</label>
+  <input type="text" id="q_text_input" />
+
+  <label for="q_short">Notes</label>
+  <textarea id="q_short"></textarea>
+
+  <label for="q_required_short">Brief note</label>
+  <textarea id="q_required_short" required></textarea>
+
+  <label for="cover_letter_text">Why this role?</label>
+  <textarea id="cover_letter_text" name="cover_letter_text"></textarea>
+
+  <label for="recaptcha">Why this role?</label>
+  <textarea id="recaptcha" name="g-recaptcha-response"></textarea>
+
+  <label for="linkedin_url">Why this role?</label>
+  <input type="text" id="linkedin_url" />
+
+  <label for="first_name">Why this role?</label>
+  <input type="text" id="first_name" />
+
+  <label for="combo_q">What's your favorite combobox?</label>
+  <input type="text" id="combo_q" role="combobox" />
+
+  <div id="demographic-section">
+    <label for="demo_q">Why this demographic?</label>
+    <textarea id="demo_q"></textarea>
+  </div>
+</body>
+</html>

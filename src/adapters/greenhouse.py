@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeAlias
 
@@ -203,3 +204,147 @@ async def upload_resume(root: FormRoot, path: str) -> None:
 
 async def click_submit(root: FormRoot) -> None:
     await root.locator(SELECTORS["submit"]).first.click()
+
+
+# Open-ended question pipeline ────────────────────────────────────────────────
+#
+# Selectors that disqualify a textarea or text input from the LLM pipeline.
+# Self-matching selectors check the candidate directly; selectors ending in
+# " *" check ancestors via `closest()`. Designed for spec 004 to extend
+# (additional EEO patterns) rather than rewrite.
+OPEN_QUESTION_EXCLUSIONS: tuple[str, ...] = (
+    "#first_name",
+    "#last_name",
+    "#email",
+    "#phone",
+    "#preferred_name",
+    '[name*="cover_letter"]',
+    "#demographic-section *",  # spec 004 territory; matches descendants
+    '[role="combobox"]',
+    '[id*="linkedin"]',
+    '[name*="linkedin"]',
+    '[name="g-recaptcha-response"]',  # invisible reCAPTCHA, never type
+)
+
+_QUESTION_FIRST_WORD = re.compile(
+    r"^\s*(why|what|how|describe|tell|explain)\b",
+    re.IGNORECASE,
+)
+_TECHNICAL_LABEL = re.compile(
+    r"technical|engineering|experience with|project",
+    re.IGNORECASE,
+)
+_PROSE_LABEL_MIN_LENGTH = 50
+
+_LABEL_RESOLVER_JS = """el => {
+  // Spec order: <label for="id"> → aria-labelledby → closest preceding <label>.
+  if (el.id) {
+    const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+    if (lbl) {
+      const t = lbl.textContent.trim();
+      if (t) return t;
+    }
+  }
+  const labelledBy = el.getAttribute('aria-labelledby');
+  if (labelledBy) {
+    const target = document.getElementById(labelledBy);
+    if (target) {
+      const t = target.textContent.trim();
+      if (t) return t;
+    }
+  }
+  let cur = el;
+  for (let i = 0; i < 8 && cur; i++) {
+    if (cur.parentElement) {
+      const lbl = cur.parentElement.querySelector('label');
+      if (lbl) {
+        const t = lbl.textContent.trim();
+        if (t) return t;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return '';
+}"""
+
+_EXCLUSION_CHECK_JS = """(el, exclusions) => {
+  for (const sel of exclusions) {
+    if (sel.endsWith(' *')) {
+      if (el.closest(sel.slice(0, -2))) return true;
+    } else {
+      if (el.matches(sel)) return true;
+    }
+  }
+  return false;
+}"""
+
+
+@dataclass
+class OpenQuestion:
+    """A textarea or text input whose label looks like an open-ended question.
+
+    Holds the live `Locator` rather than a CSS selector — the orchestrator
+    fills via `fill_open_question(question, answer)` while still on the same
+    page, so the locator is valid for the lifetime of the request.
+    """
+
+    locator: Locator
+    label: str
+    max_words: int
+
+
+def _is_question_shaped(label: str, required: bool) -> bool:
+    if label.rstrip().endswith("?"):
+        return True
+    if _QUESTION_FIRST_WORD.match(label):
+        return True
+    if required and len(label) > _PROSE_LABEL_MIN_LENGTH:
+        return True
+    return False
+
+
+def _max_words_for(label: str) -> int:
+    return 200 if _TECHNICAL_LABEL.search(label) else 120
+
+
+async def enumerate_open_questions(root: FormRoot) -> list[OpenQuestion]:
+    """Find textareas + text inputs whose labels look like open-ended questions.
+
+    Two-step: first drop any candidate matching `OPEN_QUESTION_EXCLUSIONS`
+    (standard fields, cover-letter, demographic section, comboboxes, LinkedIn,
+    invisible reCAPTCHA), then keep only those whose label passes the
+    shape filter (ends with `?`, starts with a question word, or is required
+    AND prose-shaped >50 chars).
+
+    Per the implementation note: errs on the side of under-detection — better
+    to skip a real question than to LLM-fill a field that shouldn't be touched.
+    """
+    candidates = await root.locator("textarea, input[type='text']").all()
+    questions: list[OpenQuestion] = []
+    exclusions = list(OPEN_QUESTION_EXCLUSIONS)
+    for el in candidates:
+        if await el.evaluate(_EXCLUSION_CHECK_JS, exclusions):
+            continue
+        label_raw = await el.evaluate(_LABEL_RESOLVER_JS)
+        if not isinstance(label_raw, str) or not label_raw:
+            continue
+        required_raw = await el.evaluate(
+            "el => el.required || el.getAttribute('aria-required') === 'true'"
+        )
+        if not _is_question_shaped(label_raw, bool(required_raw)):
+            continue
+        questions.append(
+            OpenQuestion(
+                locator=el,
+                label=label_raw,
+                max_words=_max_words_for(label_raw),
+            )
+        )
+    return questions
+
+
+async def fill_open_question(question: OpenQuestion, answer: str) -> None:
+    """Type the answer into the question's textarea/input via the human pattern."""
+    await question.locator.click()
+    await question.locator.press_sequentially(answer, delay=20)
+    await question.locator.press("Tab")
