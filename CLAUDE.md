@@ -5,7 +5,7 @@ JobPilot Stealth Agent — a FastAPI service that wraps a headless Playwright br
 
 For the full brief, see @specs/000-project-overview.md
 For system layering and request lifecycle, see @docs/architecture.md
-For accepted design trade-offs, see @docs/decisions/0001-tech-stack.md and @docs/decisions/0002-dry-run-default.md
+For accepted design trade-offs, see @docs/decisions/0001-tech-stack.md, @docs/decisions/0002-dry-run-default.md, and @docs/decisions/0003-greenhouse-platform-detection.md
 
 ## Tech stack
 - Python 3.11+
@@ -54,13 +54,21 @@ bash scripts/try.sh                        # send a sample POST /apply
 - Log every step with `{run_id, step, status, duration_ms}` — see `src/agent/logger.py`.
 - On any failure: capture screenshot and HTML to `artifacts/{run_id}/` before raising.
 
+## Greenhouse platforms (CLASSIC vs MODERN)
+Greenhouse runs two job-application platforms in production. Both live behind `job-boards.greenhouse.io`; the same company can be on either. **Detect once on page load**, then dispatch — see ADR-0003.
+
+- **Detection signal:** `data-discover="true"` on the `<form>` element, or `remix-css-*` classes anywhere on the page → MODERN. Otherwise CLASSIC.
+- **MODERN is the future — treat it as the default.** Spec 001's e2e target (Modern Health) is on the modern platform.
+- **Text inputs.** CLASSIC: `page.fill(sel, value)` works. MODERN (Remix/React): `fill()` sets the DOM `value` but does NOT commit React state, so the form will not submit. Use `locator.click()` → `press_sequentially(value, delay=20)` → `keyboard.press("Tab")` instead. Tab is required to fire the onBlur handlers React validates against.
+- **Dropdowns.** CLASSIC has native `<select>` — use `select_option(value=...)`. MODERN uses `react-select` comboboxes (`role="combobox"`) — you cannot `select_option` them. Pattern: click the trigger to open, type to filter, press `Enter` (or click the option). Test via `getByRole("combobox")` + keyboard.
+- **Phone field (MODERN).** Uses the `intl-tel-input` library: a separate country-code combobox renders BEFORE the number input. Default is `+1`/US, which is usually fine. If a non-US number is needed, drive the country combobox first (combobox pattern above), then type the digits into the adjacent input. The number input still validates on blur, so Tab after typing.
+
 ## Gotchas
 - Some sample URLs (Playlist, Instacart, Tucows) embed Greenhouse in an iframe via `?gh_jid=`. Detect this and switch to the iframe context before any selectors run.
 - The EU subdomain (`job-boards.eu.greenhouse.io`) and legacy `boards.greenhouse.io` both exist. Match the family, don't hardcode.
-- File uploads: use `locator('input[type="file"]').set_input_files(path)`. Never simulate drag-and-drop or click the styled "Attach" button.
-- EEO / demographic dropdowns: ALWAYS select "Decline to self-identify". Never autofill protected-class data. See ADR-0002.
+- File uploads: use `locator('input[type="file"]').set_input_files(path)`. Never simulate drag-and-drop or click the styled "Attach" button. Same on both platforms.
+- EEO / demographic dropdowns: ALWAYS select "Decline to self-identify". Never autofill protected-class data. See ADR-0002. On MODERN, this is a combobox (see platform section above).
 - Honeypots: skip any input with `display:none`, `visibility:hidden`, `tabindex=-1`, off-screen position, or duplicate-semantic name (e.g., a second `email` field when one is already present).
-- Phone fields validate on blur — type, then `Tab`, then check for error.
 - LLM answers must be length-capped in the prompt (~120 words for "why us", ~200 for technical). Un-capped answers run 600+ words.
 - `dry_run` defaults to `true` and stops at the submit button. Never flip the default in code. See ADR-0002.
 
