@@ -1,0 +1,21 @@
+# secrets
+.env
+.env.local
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# run artifacts (screenshots, html dumps, logs per run)
+artifacts/*
+!artifacts/.gitkeep
+
+# editor
+.vscode/
+.idea/
+.DS_Store
+**/.DS_Store
