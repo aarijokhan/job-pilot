@@ -8,6 +8,8 @@ The brief's mission says the agent should "navigate and complete a live job appl
 
 The architectural framing matters here. The agent is a *faithful relayer* — the applicant authors the answers; the agent moves them into the form. Today's `Applicant` schema is a fixed slot list (name, email, …); `custom_answers` generalises that to arbitrary labels while preserving the relayer principle. No LLM inference about employment-history facts; the EEO and GDPR boundaries remain hard policy in code, not payload-driven.
 
+`custom_answers` is the executor-side contract: upstream systems (structured profile, resume parser, LLM-driven question matcher) generate the per-form answers; the agent routes them to widgets safely without ever computing or inferring applicant facts itself. This boundary preserves the faithful-relayer principle even as the contract scales to arbitrary screening questions — and it's why the field is dict-shaped rather than a more specific schema. The agent isn't designed for end-users hand-typing screening answers per posting; it's the safe-execution layer for whatever upstream system computes "what to answer."
+
 Spec 006 promoted LinkedIn out of the "what I'd do with more time" list. Spec 007 promotes `custom_answers` for the same reason — it's the cheap structural change that closes the most visible product gap, and it's the right shape: substring-match against form labels, dispatch through spec 005's shape-aware routing, with explicit exclusions guarding the safety properties already in code.
 
 ## Goals
