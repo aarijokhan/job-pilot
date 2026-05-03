@@ -151,6 +151,7 @@ async def apply(
             log.info("submitted", step="click_submit", duration_ms=_ms(step_started))
             stopped_at = "submitted"
 
+        await root.evaluate("window.scrollTo(0, 0)")
         await page.screenshot(path=str(screenshot_path), full_page=True)
 
     duration_ms = _ms(started)
