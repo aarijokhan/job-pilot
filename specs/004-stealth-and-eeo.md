@@ -264,7 +264,52 @@ This sequence honors the user's verify-before-ship rule: stealth and EEO both ne
 
 ## Implementation findings (recorded as gates execute)
 
-*(filled in as gates 1–7 execute)*
+- **Gate 1 (stealth library choice).** PyPI maintenance check: `playwright-stealth` (Berstend port) v2.0.3 last released 2026-04-04 (~30 days stale); `tf-playwright-stealth` (AgentQL fork) v1.2.0 last released 2025-06-13 (~11 months stale). Original chosen for active maintenance — fork was the contingency, not needed. v2 API shape: `await Stealth().apply_stealth_async(context)` per-context (replaces v1's `stealth_async(context)`). UA pinned to `Chrome/131.0.0.0` to match Chromium 131 that Playwright 1.49 ships — UA-vs-binary mismatch is itself a tell. Defensive `--disable-blink-features=AutomationControlled` flag passed to `chromium.launch()` per spec edge case.
+
+- **Gate 1 (probe results).** Visited `bot.sannysoft.com` with stealth on. All five high-value tells green: `navigator.webdriver` missing, `WebDriver Advanced` passed, Chrome runtime present, `Plugins Length` = 3, `Languages` = `en-US,en`, WebGL vendor `Intel Inc.`, WebGL renderer `Intel Iris OpenGL Engine`. Screenshot at `artifacts/spec-004/stealth_probe.png`.
+
+- **Gate 3 (Tucows median timing).** Three runs with `HUMAN_JITTER_ENABLED=true`, `human_delay_max_ms=25`: 78.21s, 75.10s, 79.60s. Median 78.21s, spread 4.50s — comfortably inside the 120s budget. Other forms (single run): Modern Health 9.33s, Valtech 11.30s, Transcarent 9.47s. Tucows ticked up to 79.88s post-EEO at gate 6 (still inside budget).
+
+- **Gate 3 (regression #1 — `scroll_into_view_then_click` on iframe forms).** First Tucows run failed with `Locator.scroll_into_view_if_needed: Timeout 14995ms exceeded` waiting for the element to be "stable". Iframe-embedded forms can fail the stability check while still being clickable, because `click()` does its own implicit scroll as part of actionability checks. **Fix:** bounded the explicit scroll at 2s and tolerate `PlaywrightTimeoutError` — `click()` covers correctness. The "human-shaped" pre-scroll is now additive cadence rather than load-bearing correctness.
+
+- **Gate 3 (regression #2 — per-char jitter required `press_sequentially(ch)` + `asyncio.sleep`).** Initial implementation used `locator.press(ch, delay=N)`, which had two bugs: (a) `delay` on `press()` is keystroke-hold duration, NOT inter-stroke gap — so jitter wasn't actually firing; (b) `press()` rejects multi-byte characters and Tucows surfaced this when an LLM answer contained an em-dash (`—`). **Fix:** switched to per-char `press_sequentially(ch)` with `asyncio.sleep(jittered_delay)` for the inter-stroke gap. Em-dash regression test added (`test_type_with_jitter_enabled_handles_multibyte_characters`). The bug would have shipped silently and crashed on the first production request whose LLM answer contained curly quotes or em-dashes — gate verification caught exactly the kind of bug it's designed to catch.
+
+- **Gate 4 (latent `select_combobox` bug — `:visible` filter).** EEO is the first multi-combobox caller in the codebase. The existing `select_combobox` did `root.locator('[role="option"]').filter(has_text=...).first` — picks the first DOM match regardless of visibility. Worked silently when only one combobox was on the page; broke as soon as EEO opened a second combo with shared option text ("Decline To Self Identify" present on both gender and race) — `.first` would point into the closed gender listbox while race was active, and `wait_for(state="visible")` timed out forever. **Fix:** `:visible` pseudo-selector on the option locator. Latent bug exposed only by introducing a new multi-combobox use case — evidence for gate-verification value across feature additions.
+
+- **Gate 5 (EEO multi-attempt loop refactor — open-once-scan).** Original spec design used a multi-attempt loop with `FieldNotFound` between `EEO_DECLINE_VALUES` values. Each failed attempt cost ~5s of timeout waiting AND corrupted react-select state via repeated open/close. For Tucows' 5 combos × ~3–4 failed attempts per combo, this produced **142s of EEO step alone** — pushing the e2e well over budget and producing flaky behavior. Refactored to **open-once-scan**: open each combobox listbox once, enumerate all visible options, match against `EEO_DECLINE_VALUES` in memory (regex alternation), click the first matching option. **200× improvement (142s → ~600ms)** AND structurally more robust — no state corruption possible because the listbox is only manipulated once per combobox. The architectural insight: when checking N candidate values against M concrete options, scanning M is fundamentally cheaper than typing-and-waiting for each of N.
+
+- **Gate 5 (`EEO_DECLINE_VALUES` extended with three live-form phrasings).** Three independent forms, three variants of the same intent — Greenhouse phrasing fragmentation is real:
+  - **"Decline to disclose"** — Tucows (all 5 combos: Gender / 2SLGBTQ+ / Disability / Veteran / ethnicity multi-select)
+  - **"I do not want to answer"** — Transcarent disability (variant of "wish" → "want"; substring miss against the existing "I don't wish to answer")
+  - **"I do not wish to answer"** — Modern Health pronouns (expanded form, no contraction; substring miss against "I don't wish to answer" because of apostrophe vs space)
+  
+  All three are full standalone decline phrases — appended per the spec discipline (never partial fragments). Substring-safety verified against each form's full option list before adding.
+
+- **Gate 5 (inspection-vs-live gap on Modern Health).** Headless inspection probe with `wait_until="domcontentloaded"` + `networkidle` wait + scroll-to-bottom did NOT see `#demographic-section` on Modern Health. Live runs (after `fill_standard_fields` interaction) found 4 EEO combos. The section appears at runtime after the form is interacted with — Remix lazy-renders parts of the form. The gate's eyeball verification was load-bearing: pure DOM inspection would have under-counted EEO scope across the verified set. Future maintainers verifying EEO presence should run the orchestrator end-to-end, not a static probe.
+
+- **Gate 5 (Tucows EEO step time).** Pre-refactor: ~142s with `declined=0` (failed multi-attempt loop). Post-refactor: ~600ms with `declined=5`. Tucows e2e total wall-clock at gate 6: 79.88s — including the 5 EEO declines, 3 LLM-answered textareas, work_authorization combo, and 4 standard fields.
+
+- **Gate 6 (what is intentionally NOT filled — three categories).** Per-form audit during the gate-5 eyeball inspection surfaced several un-filled fields. Categorized:
+
+  1. **Safety guardrails — yes/no employment-qualification screening.** Sponsorship combos (Transcarent "require sponsorship for visa", Valtech equivalent), previous-employment screens (Tucows "Have you worked previously for tucows or any subsidiaries"). Spec 003 gate-6 implementation findings already noted these as deliberately-not-wired: "auto-answering yes/no questions about employment qualifications carries misrepresentation risk that auto-answering 'why do you want to work here' does not." These remain non-goals for spec 004 and future specs — the applicant must answer themselves.
+
+  2. **Safety guardrails — GDPR / consent (legal red zone).** Tucows "By submitting my application I consent to the collection, use…", Valtech "Review Valtech Recruitment Privacy Policy". Auto-clicking consent comboboxes on the applicant's behalf is not just out-of-scope, it's an active no-go — consent has legal force and must be the applicant's own action. Permanent non-goal across all specs.
+
+  3. **Spec-005 deferrals — payload routing.** Two payload-shaped gaps:
+     - **Home Address (Transcarent)** — text input. The `Applicant` schema has no `home_address` field; nothing to fill. Needs spec 005 schema extension.
+     - **Valtech "Are you eligible to work in Singapore?"** — same label phrasing renders as a `react-select` combobox on Modern Health/Tucows/Transcarent but as a plain `<input type="text">` on Valtech. Already documented in spec 003 gate-6 findings as the dispatch-axis mismatch. Needs shape-aware dispatch (text-input vs combo) which is broader payload routing scope — spec 005.
+
+  EEO scope clarification: gate-5 verification was scoped to demographic combos (gender / race / hispanic / veteran / disability / pronouns), which is correct. The decline discipline (full standalone phrases, never partial fragments, never negative answers) applies ONLY to demographic combos. The other unfilled fields above are not EEO and weren't expected to be in scope for spec 004.
+
+- **Cross-spec gate-discipline tally.** The verify-before-ship gate pattern (specs 001–004) has now caught **six production-relevant bugs** that would have shipped silently otherwise:
+  1. Spec 001 — `page.fill` doesn't commit React state on Modern Greenhouse (gate: live screenshot verification)
+  2. Spec 002 — `set_input_files` race vs Greenhouse's async parse (gate: upload-confirm wait)
+  3. Spec 003 — LLM fabrication trap on "How did you hear about this job?" single-line input (gate: LLM eyeball + DOM-signal narrowing)
+  4. Spec 004 — `locator.press(delay=N)` was keystroke-hold not inter-stroke gap, plus rejects multi-byte chars (gate 3 em-dash regression)
+  5. Spec 004 — `select_combobox`'s `.first` matched closed listbox options on multi-combobox pages (gate 4 EEO fixture)
+  6. Spec 004 — EEO multi-attempt loop corrupted react-select state, 200× slower than open-once-scan (gate 5 Tucows live run)
+
+  Pattern: each bug was latent and would not have surfaced in unit tests alone. Unit fixtures simulate one combobox; live forms have many. Unit tests use ASCII strings; LLM output has em-dashes. Headless inspection without form interaction misses lazy-rendered sections. The eyeball gates aren't ceremonial — they catch the gap between "the code works in isolation" and "the code works in production."
 
 ## Implementation note
 Spec 004 is the last "make the agent presentable" spec before spec 005's error-mapping pass. After this lands, the agent looks human, types human, refuses to autofill protected-class data, and still defaults to dry_run. ADR-0002 is the load-bearing guardrail and `OPEN_QUESTION_EXCLUSIONS` is the load-bearing extension surface — neither is rewritten here, both grow.
