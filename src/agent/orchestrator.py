@@ -6,6 +6,7 @@ from playwright.async_api import Playwright
 from ulid import ULID
 
 from src.adapters import greenhouse
+from src.agent import human
 from src.agent.browser import new_context
 from src.agent.llm import LLMClient
 from src.agent.logger import get_run_logger
@@ -53,6 +54,16 @@ async def apply(
             duration_ms=_ms(step_started),
         )
 
+        step_started = time.monotonic()
+        eeo_declined = await greenhouse.select_eeo_decline(root)
+        fields_filled += eeo_declined
+        log.info(
+            "eeo_declined",
+            step="select_eeo_decline",
+            count=eeo_declined,
+            duration_ms=_ms(step_started),
+        )
+
         questions_answered = 0
         if llm_client is not None:
             questions = await greenhouse.enumerate_open_questions(root)
@@ -77,6 +88,11 @@ async def apply(
                         label_preview=question.label[:80],
                         err=str(err),
                     )
+
+        # Brief between-section pause before resume upload — real applicants
+        # don't context-switch from the last narrative answer to the file
+        # picker with zero think-time.
+        await human.human_pause()
 
         step_started = time.monotonic()
         await greenhouse.upload_resume(root, str(resume.resolve()))
