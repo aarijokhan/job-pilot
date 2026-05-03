@@ -7,7 +7,8 @@
     "email": "jane@example.com",
     "phone": "+15551234567",
     "location_city": "San Francisco",
-    "work_authorization": "I am authorized"
+    "work_authorization": "I am authorized",
+    "linkedin_url": "https://www.linkedin.com/in/jane-doe"
   },
   "resume_path": "./examples/sample_resume.pdf",
   "dry_run": true
