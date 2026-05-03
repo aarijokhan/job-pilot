@@ -47,7 +47,8 @@ def _validation_error_codes(err: ValidationError) -> list[str]:
         "https://job-boards.eu.greenhouse.io/valtech/jobs/456",
         "https://boards.greenhouse.io/legacy/jobs/789",
         "https://boards.eu.greenhouse.io/legacy_eu/jobs/000",
-        "https://boards.tucows.com/?gh_jid=4111",
+        "https://tucows.com/careers/jobs?gh_jid=4111",
+        "https://www.tucows.com/careers/jobs?gh_jid=4111",
     ],
 )
 def test_validator_accepts_allowed_urls(url: str) -> None:
@@ -59,7 +60,11 @@ def test_validator_accepts_allowed_urls(url: str) -> None:
     "url, code",
     [
         # Embedder host without the gh_jid sanity gate — rejects.
-        ("https://boards.tucows.com/", "url_not_greenhouse"),
+        ("https://tucows.com/careers/jobs", "url_not_greenhouse"),
+        # boards.tucows.com is NOT a real Tucows hostname (DNS doesn't
+        # resolve); guard against re-introducing the silent regression
+        # that broke the e2e suite between commits 6bda407f and the fix.
+        ("https://boards.tucows.com/?gh_jid=4111", "url_not_greenhouse"),
         # Query-param injection on a non-allowed host — gh_jid does NOT bypass.
         ("https://attacker.evil.com/?gh_jid=fake", "url_not_greenhouse"),
         # Generic non-Greenhouse hosts.
@@ -87,7 +92,8 @@ def _make_client() -> TestClient:
     [
         ("https://example.com/", "url_not_greenhouse"),
         ("https://attacker.evil.com/?gh_jid=fake", "url_not_greenhouse"),
-        ("https://boards.tucows.com/", "url_not_greenhouse"),
+        ("https://tucows.com/careers/jobs", "url_not_greenhouse"),
+        ("https://boards.tucows.com/?gh_jid=4111", "url_not_greenhouse"),
         ("http://job-boards.greenhouse.io/acme/jobs/1", "url_must_be_https"),
     ],
 )

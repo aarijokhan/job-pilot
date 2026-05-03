@@ -15,7 +15,8 @@ _DIRECT_GREENHOUSE_HOSTS: frozenset[str] = frozenset({
     "boards.eu.greenhouse.io",
 })
 _ALLOWED_EMBEDDER_HOSTS: frozenset[str] = frozenset({
-    "boards.tucows.com",
+    "tucows.com",
+    "www.tucows.com",
 })
 
 
