@@ -35,6 +35,38 @@ COMBOBOX_FIELDS: dict[str, str] = {
     "work_authorization": r"authoriz",
 }
 
+# EEO / demographic field detection. Two-stage:
+#   1. `#demographic-section [role="combobox"]` — Greenhouse's canonical wrapper.
+#   2. label-pattern fallback for forms whose demographic section uses a
+#      different ID or no wrapping section.
+# Both stages are unioned and deduped by element identity.
+EEO_LABEL_PATTERNS: tuple[str, ...] = (
+    r"gender",
+    r"\brace\b|ethnicit",
+    r"hispanic|latin",
+    r"veteran",
+    r"disab",
+)
+
+# Decline phrasing varies per Greenhouse template. Order matters: the most
+# common phrasings on Greenhouse today are "Decline To Self Identify" (note
+# capitalization, no hyphen — race/ethnicity sections) and "I don't wish to
+# answer" (veteran/disability sections), so they lead the tuple. Every entry
+# is a FULL standalone decline phrase — never a partial-phrase fragment.
+# Substring fragments would falsely match e.g. "No, I do not have a disability"
+# on the disability section, which is an active negative health declaration,
+# not a decline. Discipline: append full phrases, never widen with fragments.
+EEO_DECLINE_VALUES: tuple[str, ...] = (
+    "Decline To Self Identify",
+    "I don't wish to answer",
+    "I do not wish to answer",  # Modern Health pronouns (expanded form, no contraction)
+    "I prefer not to disclose",
+    "Prefer not to answer",
+    "Decline to self-identify",
+    "Decline to disclose",  # Tucows (all 5 combos)
+    "I do not want to answer",  # Transcarent disability ("want" vs "wish")
+)
+
 
 async def detect_platform(root: FormRoot) -> Literal["classic", "modern"]:
     """Detect Greenhouse render platform via ADR-0003 signals.
@@ -186,6 +218,130 @@ async def select_combobox(root: FormRoot, trigger: Locator, value: str) -> None:
         raise FieldNotFound(f"no combobox option matched {value!r}") from err
 
 
+async def _element_key(locator: Locator) -> str:
+    """Stable identifier for cross-stage dedup in `select_eeo_decline`.
+
+    Playwright `ElementHandle` objects don't compare by identity even when they
+    reference the same DOM node, so a `set[ElementHandle]` won't dedup as
+    expected. We use `id` when present (the common case on Greenhouse — every
+    react-select input gets a stable id), falling back to a truncated outerHTML
+    when not.
+    """
+    raw = await locator.evaluate(
+        "el => el.id ? `id:${el.id}` : `html:${el.outerHTML.slice(0, 200)}`"
+    )
+    return str(raw)
+
+
+async def _select_decline_from_combobox(
+    root: FormRoot, trigger: Locator, decline_phrases: tuple[str, ...]
+) -> bool:
+    """Open `trigger`'s listbox, scan visible options, click the first option
+    whose text matches any phrase in `decline_phrases`. Return True on click.
+
+    Pivoted away from the spec's `select_combobox(root, trigger, value)` retry
+    loop because that loop was state-corrupting in practice: between attempts,
+    the typed text accumulated in the input and the second click on the
+    trigger toggled the listbox closed instead of reopening it. Gate-5 live
+    Tucows showed 5 EEO combos × 5 phrases × 5s timeout each = ~125s of
+    failed-retry overhead, with `declined == 0`.
+
+    Open-once-scan is cheaper (one round-trip per combo) and matches whichever
+    decline phrase the form happens to use without depending on tuple order.
+    Substring match on full standalone phrases is what keeps the disability
+    section safe — "I don't wish to answer" doesn't match
+    "No, I do not have a disability" because no decline phrase is a substring
+    of the negative-answer phrasing.
+    """
+    try:
+        await human.scroll_into_view_then_click(trigger)
+    except PlaywrightTimeoutError:
+        return False
+
+    pattern = re.compile(
+        "|".join(re.escape(p) for p in decline_phrases),
+        re.IGNORECASE,
+    )
+    options = root.locator('[role="option"]:visible')
+    try:
+        await options.first.wait_for(
+            state="visible", timeout=COMBOBOX_OPTION_TIMEOUT_MS
+        )
+    except PlaywrightTimeoutError:
+        return False
+
+    count = await options.count()
+    for i in range(count):
+        opt = options.nth(i)
+        text = (await opt.text_content() or "").strip()
+        if pattern.search(text):
+            try:
+                await human.scroll_into_view_then_click(opt)
+                return True
+            except PlaywrightTimeoutError:
+                continue
+
+    # No decline phrase among visible options. Close the listbox so the next
+    # combobox in the outer loop can open cleanly — react-select listens for
+    # Escape on the focused element.
+    try:
+        await root.locator(":focus").first.press("Escape", timeout=2_000)
+    except PlaywrightTimeoutError:
+        pass
+    return False
+
+
+async def select_eeo_decline(root: FormRoot) -> int:
+    """Select 'Decline to self-identify' on every EEO combobox the form exposes.
+
+    Detection is two-stage:
+      1. `#demographic-section [role="combobox"]` — Greenhouse's canonical
+         wrapper. Fast, deterministic, covers most forms.
+      2. Label-pattern fallback (`EEO_LABEL_PATTERNS`) — catches forms whose
+         demographic section uses a different ID or no wrapping section.
+
+    The two stages are unioned and deduped by element identity (`_element_key`).
+    For each trigger we open the listbox once and scan visible options for any
+    `EEO_DECLINE_VALUES` substring; the first match wins.
+
+    Per the user's default-safe-branch rule: skip-and-log when no decline
+    phrase matches, never type a substituted value into a demographic field.
+    Hidden triggers (honeypots) are skipped via `is_visible()`.
+
+    Returns the count of successfully declined combos.
+    """
+    triggers: list[Locator] = []
+    seen_keys: set[str] = set()
+
+    section_combos = root.locator('#demographic-section [role="combobox"]')
+    section_count = await section_combos.count()
+    for i in range(section_count):
+        candidate = section_combos.nth(i)
+        key = await _element_key(candidate)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        triggers.append(candidate)
+
+    for pattern in EEO_LABEL_PATTERNS:
+        candidate = root.get_by_label(re.compile(pattern, re.IGNORECASE)).first
+        if await candidate.count() == 0:
+            continue
+        key = await _element_key(candidate)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        triggers.append(candidate)
+
+    declined = 0
+    for trigger in triggers:
+        if not await trigger.is_visible():
+            continue  # honeypot or hidden field — skip
+        if await _select_decline_from_combobox(root, trigger, EEO_DECLINE_VALUES):
+            declined += 1
+    return declined
+
+
 async def upload_resume(root: FormRoot, path: str) -> None:
     """Upload the resume and wait for the filename chip — same on both platforms.
 
@@ -335,11 +491,17 @@ async def enumerate_open_questions(root: FormRoot) -> list[OpenQuestion]:
     candidates = await root.locator("textarea").all()
     questions: list[OpenQuestion] = []
     exclusions = list(OPEN_QUESTION_EXCLUSIONS)
+    eeo_pattern = re.compile("|".join(EEO_LABEL_PATTERNS), re.IGNORECASE)
     for el in candidates:
         if await el.evaluate(_EXCLUSION_CHECK_JS, exclusions):
             continue
         label_raw = await el.evaluate(_LABEL_RESOLVER_JS)
         if not isinstance(label_raw, str) or not label_raw:
+            continue
+        # Drop EEO-shaped textareas even when no `#demographic-section` wrapper
+        # exists. The selector-based exclusion above only catches the wrapped
+        # case; this catches forms whose demographic prompts are bare.
+        if eeo_pattern.search(label_raw):
             continue
         required_raw = await el.evaluate(
             "el => el.required || el.getAttribute('aria-required') === 'true'"
