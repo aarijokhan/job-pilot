@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from pathlib import Path
 from typing import Literal, TypeAlias
 
@@ -143,17 +144,26 @@ async def resolve_form_root(page: Page) -> FormRoot:
     return frame
 
 
-WidgetShape: TypeAlias = Literal["combobox", "native_select", "text_input"]
+WidgetShape: TypeAlias = Literal[
+    "combobox", "native_select", "textarea", "text_input", "unsupported"
+]
 
 
 async def detect_widget_shape(locator: Locator) -> WidgetShape:
     """Inspect a label-resolved element and classify its widget shape.
 
     Returns one of `combobox` (react-select), `native_select` (Classic
-    `<select>`), or `text_input` (plain `<input>`). Single round-trip JS
-    evaluator that reads `role` and `tagName`.
+    `<select>`), `textarea` (`<textarea>`), `unsupported` (checkbox / radio
+    / file / date-time inputs), or `text_input` (plain `<input>` of any
+    typeable type). Single round-trip JS evaluator that reads `role` and
+    `tagName` plus `type` for `<input>` elements.
 
-    Default-safe-branch: any shape that doesn't match `combobox` or `SELECT`
+    `unsupported` is explicit (spec 007) rather than collapsed into the
+    default-safe-branch: typing characters into a checkbox would be a
+    worse failure than the visible-miss behavior the text_input fallback
+    produces for genuinely-unknown shapes.
+
+    Default-safe-branch: any shape that doesn't match the recognised set
     returns `text_input` — the loud-failing tolerant fallback. `_type_into`
     either lands the value visibly in the screenshot or misses visibly;
     `select_combobox` against a non-listbox times out silently for ~5s
@@ -165,6 +175,15 @@ async def detect_widget_shape(locator: Locator) -> WidgetShape:
             const role = (el.getAttribute && el.getAttribute('role')) || '';
             if (role.toLowerCase() === 'combobox') return 'combobox';
             if (el.tagName === 'SELECT') return 'native_select';
+            if (el.tagName === 'TEXTAREA') return 'textarea';
+            if (el.tagName === 'INPUT') {
+                const t = (el.getAttribute('type') || 'text').toLowerCase();
+                const blocked = [
+                    'checkbox','radio','file',
+                    'date','datetime-local','time','week','month'
+                ];
+                if (blocked.includes(t)) return 'unsupported';
+            }
             return 'text_input';
         }"""
     )
@@ -172,6 +191,10 @@ async def detect_widget_shape(locator: Locator) -> WidgetShape:
         return "combobox"
     if raw == "native_select":
         return "native_select"
+    if raw == "textarea":
+        return "textarea"
+    if raw == "unsupported":
+        return "unsupported"
     return "text_input"
 
 
@@ -616,6 +639,14 @@ async def enumerate_open_questions(root: FormRoot) -> list[OpenQuestion]:
         )
         if not _is_question_shaped(label_raw, bool(required_raw)):
             continue
+        # Spec 007 — pre-fill guard. fill_custom_answers runs before this
+        # loop and may have written a caller-supplied answer into a
+        # screening-question textarea (e.g. a Tucows free-form prompt).
+        # Without this check, the LLM would overwrite the applicant's
+        # authored answer — silent correctness bug.
+        existing = await el.input_value()
+        if existing.strip():
+            continue
         questions.append(
             OpenQuestion(
                 locator=el,
@@ -642,3 +673,178 @@ async def fill_open_question(question: OpenQuestion, answer: str) -> None:
         question.locator, answer, timeout_ms=OPEN_QUESTION_FILL_TIMEOUT_MS
     )
     await question.locator.press("Tab")
+
+
+# Spec 007 — custom_answers payload extension ────────────────────────────────
+
+# Hard-policy exclusion: GDPR / consent opt-in is legally caller-driven and
+# the agent does not fill checkboxes regardless. The pattern matches typical
+# consent-clause phrasings rather than every conceivable variant; the spec's
+# non-goals make this scope explicit.
+_GDPR_LABEL_RE = re.compile(
+    r"\b(gdpr|consent|terms|privacy policy|agree to)\b", re.IGNORECASE
+)
+
+# Labels that belong to fill_standard_fields or select_eeo_decline. Built
+# once at import time from the existing pattern tuples — never duplicated
+# inline, so widening LABELED_QUESTION_FIELDS or EEO_LABEL_PATTERNS in a
+# future spec automatically tightens the custom_answers exclusion too.
+_CUSTOM_ANSWER_LABEL_EXCLUSION_RE = re.compile(
+    "|".join(
+        list(LABELED_QUESTION_FIELDS.values())
+        + list(EEO_LABEL_PATTERNS)
+        + [_GDPR_LABEL_RE.pattern]
+    ),
+    re.IGNORECASE,
+)
+
+_STANDARD_FIELD_IDS: frozenset[str] = frozenset(
+    sel.lstrip("#") for sel in SELECTORS.values() if sel.startswith("#")
+)
+
+# Per-element classifier — single JS round-trip returns everything the
+# Python-side filter needs. Avoids enumerating every excluded element on the
+# page (which would scale O(form size) per key) in favor of O(candidates) work.
+_CUSTOM_ANSWER_META_JS = """el => ({
+  id: el.id || '',
+  tag: el.tagName,
+  type: (el.getAttribute('type') || '').toLowerCase(),
+  in_demographic: !!el.closest('#demographic-section'),
+  is_resume_input: el.tagName === 'INPUT'
+    && (el.getAttribute('type') || '').toLowerCase() === 'file',
+  is_submit: el.tagName === 'BUTTON'
+    && (el.getAttribute('type') || '').toLowerCase() === 'submit',
+  // React-select renders a hidden inner <input> alongside the visible
+  // role=combobox wrapper; both share the same <label>. Mark inner inputs
+  // so the candidate dedup drops them — otherwise every combobox key would
+  // be reported as ambiguous-with-its-own-shadow.
+  is_react_select_inner: el.tagName === 'INPUT' &&
+    !el.id &&
+    (el.getAttribute('role') || '') !== 'combobox' &&
+    !!el.closest('[class*="select"]'),
+})"""
+
+
+CustomAnswerStatus: TypeAlias = Literal[
+    "filled", "no_match", "ambiguous", "unsupported_shape"
+]
+
+
+@dataclass
+class CustomAnswerOutcome:
+    """Per-key result of `fill_custom_answers`. The orchestrator iterates
+    these to drive its structured logging and `fields_filled` accounting,
+    keeping the adapter log-silent and the orchestrator the single owner
+    of `run_id`-bound logging context.
+    """
+
+    key: str
+    status: CustomAnswerStatus
+    shape: WidgetShape | None = None
+    matched_labels: list[str] = dc_field(default_factory=list)
+
+
+async def fill_custom_answers(
+    root: FormRoot, custom_answers: dict[str, str]
+) -> list[CustomAnswerOutcome]:
+    """Fill arbitrary form fields by substring-matching `custom_answers` keys
+    against form labels and dispatching by widget shape.
+
+    Per-key behavior:
+      - 0 unfiltered candidates → `no_match`. Either the key didn't match any
+        label, or the only matches were in the exclusion set (standard /
+        EEO / resume / GDPR / submit). Visible incompleteness > silent
+        overlap with the standard-field path. If a caller supplies
+        `custom_answers["work_authorization"]` intending to override, the
+        standard-field path runs first; the resolved element is dropped here
+        and the key surfaces as `no_match` — by design (one source of truth
+        per field).
+      - 2+ candidates → `ambiguous`. Skip; surface up to 5 matched labels so
+        the caller can pick a more specific substring.
+      - 1 candidate, shape=`unsupported` → `unsupported_shape`. Skip; the
+        spec's non-goals exclude checkbox / radio / file / date inputs.
+      - 1 candidate, shape ∈ {`combobox`, `native_select`, `textarea`,
+        `text_input`} → dispatch and mark `filled`.
+
+    The adapter returns structured outcomes; the orchestrator owns the
+    structured-logging side. Combobox/native_select dispatch errors raise
+    (caller-supplied option text not in the form's option list is a payload
+    bug worth surfacing as 422/500, not silently skipping) — see spec edge
+    cases.
+    """
+    outcomes: list[CustomAnswerOutcome] = []
+    for key, value in custom_answers.items():
+        pattern = re.compile(re.escape(key), re.IGNORECASE)
+        raw_candidates = await root.get_by_label(pattern).all()
+
+        kept: list[tuple[Locator, str]] = []
+        seen_keys: set[str] = set()
+        for el in raw_candidates:
+            try:
+                meta = await el.evaluate(_CUSTOM_ANSWER_META_JS)
+            except Exception:  # noqa: BLE001
+                continue
+            if meta["id"] in _STANDARD_FIELD_IDS:
+                continue
+            if meta["is_resume_input"] or meta["is_submit"]:
+                continue
+            if meta["in_demographic"]:
+                continue
+            if meta["is_react_select_inner"]:
+                continue
+            label_raw = await el.evaluate(_LABEL_RESOLVER_JS)
+            label = label_raw if isinstance(label_raw, str) else ""
+            if label and _CUSTOM_ANSWER_LABEL_EXCLUSION_RE.search(label):
+                continue
+            # Dedup elements that resolve to the same DOM node (Playwright's
+            # get_by_label can return the same target twice via different
+            # label-resolution paths).
+            element_key = await _element_key(el)
+            if element_key in seen_keys:
+                continue
+            seen_keys.add(element_key)
+            kept.append((el, label))
+
+        if len(kept) == 0:
+            outcomes.append(CustomAnswerOutcome(key=key, status="no_match"))
+            continue
+        if len(kept) > 1:
+            outcomes.append(
+                CustomAnswerOutcome(
+                    key=key,
+                    status="ambiguous",
+                    matched_labels=[lbl for _, lbl in kept[:5]],
+                )
+            )
+            continue
+
+        target, _ = kept[0]
+        shape = await detect_widget_shape(target)
+        if shape == "unsupported":
+            outcomes.append(
+                CustomAnswerOutcome(
+                    key=key, status="unsupported_shape", shape=shape
+                )
+            )
+            continue
+
+        if shape == "combobox":
+            await select_combobox(root, target, value)
+        elif shape == "native_select":
+            await target.select_option(label=value)
+        elif shape == "textarea":
+            await human.scroll_into_view_then_click(target)
+            await human.type_with_jitter(
+                target, value, timeout_ms=OPEN_QUESTION_FILL_TIMEOUT_MS
+            )
+            await target.press("Tab")
+        else:  # text_input — default-safe-branch, same path as fill_standard_fields
+            await human.scroll_into_view_then_click(target)
+            await human.type_with_jitter(target, value)
+            await target.press("Tab")
+
+        outcomes.append(
+            CustomAnswerOutcome(key=key, status="filled", shape=shape)
+        )
+
+    return outcomes

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Custom_answers fixture (spec 007)</title>
+  <style>
+    [hidden] { display: none; }
+    [role="option"] { padding: 4px 8px; cursor: pointer; }
+    label { display: block; margin: 8px 0; }
+    #demographic-section { padding: 8px; border: 1px dashed #999; }
+  </style>
+</head>
+<body>
+  <form>
+    <!-- ────────────────── EXCLUSION TRAPS ────────────────── -->
+    <!-- Standard field: a key matching "first" or "name" must NOT touch this. -->
+    <label for="first_name">First name</label>
+    <input id="first_name" type="text" />
+
+    <!-- EEO field inside #demographic-section: a key matching "gender" must
+         NOT touch this even though the substring would match. -->
+    <div id="demographic-section">
+      <label for="gender_combo">Gender</label>
+      <div id="gender_combo_wrapper">
+        <input id="gender_combo" role="combobox" type="text" />
+        <ul role="listbox" hidden>
+          <li role="option">Decline To Self Identify</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Resume input: a key matching "resume" must NOT touch this. -->
+    <label for="resume_input">Resume / CV</label>
+    <input id="resume_input" type="file" />
+
+    <!-- GDPR consent: a key matching "consent" must NOT touch this. -->
+    <label for="gdpr_check">I agree to the privacy policy and consent to data processing</label>
+    <input id="gdpr_check" type="checkbox" />
+
+    <!-- ────────────────── CUSTOM_ANSWERS CANDIDATES ────────────────── -->
+    <!-- Combobox: react-select shape. -->
+    <label for="pm_experience_combo">Do you have 5+ years of professional Product Marketing experience?</label>
+    <div id="pm_experience_wrapper">
+      <input id="pm_experience_combo" role="combobox" type="text" />
+      <ul role="listbox" hidden>
+        <li role="option">Yes</li>
+        <li role="option">No</li>
+      </ul>
+    </div>
+
+    <!-- Native select: Classic shape. Label includes a literal `?` to verify
+         re.escape on the key. -->
+    <label for="degree_select">What degree do you hold?</label>
+    <select id="degree_select">
+      <option value="">-- select --</option>
+      <option value="BS">Bachelor's</option>
+      <option value="MS">Master's</option>
+    </select>
+
+    <!-- Textarea: also a candidate, also covered by the LLM double-fill guard. -->
+    <label for="why_textarea">Why are you interested in working here?</label>
+    <textarea id="why_textarea"></textarea>
+
+    <!-- Plain text input. -->
+    <label for="website_input">Website</label>
+    <input id="website_input" type="text" />
+
+    <!-- Unsupported: <input type="date"> — must be skipped, never typed into. -->
+    <label for="start_date">Earliest available start date</label>
+    <input id="start_date" type="date" />
+
+    <!-- Ambiguity: a key like "marketing" must match BOTH the PM experience
+         label above AND this label, triggering the ambiguous-skip path. -->
+    <label for="marketing_focus_input">Primary marketing channel focus</label>
+    <input id="marketing_focus_input" type="text" />
+  </form>
+
+  <script>
+    // Combobox option-click handler — mirrors the existing widget-shapes
+    // fixture so select_combobox can drive it without a network round-trip.
+    function wireCombobox(wrapperId, comboboxId, sinkId) {
+      const wrapper = document.getElementById(wrapperId);
+      const listbox = wrapper.querySelector('ul[role="listbox"]');
+      const combo = document.getElementById(comboboxId);
+      combo.addEventListener('click', () => { listbox.hidden = false; });
+      listbox.addEventListener('click', (event) => {
+        const target = event.target;
+        if (target instanceof HTMLElement && target.matches('li[role="option"]')) {
+          document.getElementById(sinkId).textContent = target.textContent;
+          combo.value = target.textContent;
+          listbox.hidden = true;
+        }
+      });
+    }
+    const sink = document.createElement('div');
+    sink.id = 'pm_combo_sink';
+    document.body.appendChild(sink);
+    wireCombobox('pm_experience_wrapper', 'pm_experience_combo', 'pm_combo_sink');
+
+    const sink2 = document.createElement('div');
+    sink2.id = 'gender_combo_sink';
+    document.body.appendChild(sink2);
+    wireCombobox('gender_combo_wrapper', 'gender_combo', 'gender_combo_sink');
+  </script>
+</body>
+</html>

@@ -82,3 +82,32 @@ def test_linkedin_url_rejects_partial_url_no_scheme() -> None:
 def test_linkedin_url_rejects_arbitrary_string() -> None:
     with pytest.raises(ValidationError):
         Applicant(**VALID_APPLICANT, linkedin_url="not a url")
+
+
+def test_custom_answers_defaults_to_empty_dict() -> None:
+    # Spec 007: default_factory=dict so callers can omit the field;
+    # downstream code reads applicant.custom_answers without a None-check.
+    a = Applicant(**VALID_APPLICANT)
+    assert a.custom_answers == {}
+
+
+def test_custom_answers_accepts_string_pairs() -> None:
+    a = Applicant(
+        **VALID_APPLICANT,
+        custom_answers={
+            "5 years of professional Product Marketing experience": "Yes",
+            "3 years working in healthcare": "Yes, at Cedar and Oscar.",
+        },
+    )
+    assert len(a.custom_answers) == 2
+
+
+def test_custom_answers_rejects_non_string_value() -> None:
+    # dict[str, str] enforces value type — guards against payload owners
+    # sending a number, list, or nested dict where the agent would have to
+    # coerce-or-fail at type time.
+    with pytest.raises(ValidationError):
+        Applicant(
+            **VALID_APPLICANT,
+            custom_answers={"years of experience": 5},  # type: ignore[dict-item]
+        )

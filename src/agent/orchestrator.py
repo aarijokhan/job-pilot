@@ -64,6 +64,52 @@ async def apply(
             duration_ms=_ms(step_started),
         )
 
+        # Spec 007 — custom_answers runs after EEO (so the demographic section
+        # is already declined and excluded) and before the LLM open-question
+        # loop (so any custom_answers-filled textarea is skipped by the
+        # input_value() guard in enumerate_open_questions).
+        step_started = time.monotonic()
+        outcomes = await greenhouse.fill_custom_answers(
+            root, req.applicant.custom_answers
+        )
+        custom_filled = 0
+        for outcome in outcomes:
+            if outcome.status == "filled":
+                custom_filled += 1
+                log.info(
+                    "custom_answer_filled",
+                    step="fill_custom_answers",
+                    key_preview=outcome.key[:80],
+                    shape=outcome.shape,
+                )
+            elif outcome.status == "no_match":
+                log.warning(
+                    "custom_answer_no_match",
+                    step="fill_custom_answers",
+                    key_preview=outcome.key[:80],
+                )
+            elif outcome.status == "ambiguous":
+                log.warning(
+                    "custom_answer_ambiguous",
+                    step="fill_custom_answers",
+                    key_preview=outcome.key[:80],
+                    matched_count=len(outcome.matched_labels),
+                    matched_labels=outcome.matched_labels,
+                )
+            elif outcome.status == "unsupported_shape":
+                log.warning(
+                    "custom_answer_unsupported_shape",
+                    step="fill_custom_answers",
+                    key_preview=outcome.key[:80],
+                )
+        fields_filled += custom_filled
+        log.info(
+            "custom_filled",
+            step="fill_custom_answers",
+            count=custom_filled,
+            duration_ms=_ms(step_started),
+        )
+
         questions_answered = 0
         if llm_client is not None:
             questions = await greenhouse.enumerate_open_questions(root)

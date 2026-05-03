@@ -8,7 +8,13 @@
     "phone": "+15551234567",
     "location_city": "San Francisco",
     "work_authorization": "I am authorized",
-    "linkedin_url": "https://www.linkedin.com/in/jane-doe"
+    "linkedin_url": "https://www.linkedin.com/in/jane-doe",
+    "custom_answers": {
+      "Country*": "United States",
+      "5 years of professional Product Marketing experience": "Yes",
+      "3 years working in the healthcare industry": "Yes",
+      "Product Marketing Certification programs": "Yes — completed Pragmatic Institute PMM in 2022."
+    }
   },
   "resume_path": "./examples/sample_resume.pdf",
   "dry_run": true

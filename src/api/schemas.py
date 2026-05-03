@@ -31,6 +31,15 @@ class Applicant(BaseModel):
     # scheme) at request validation, matching email's EmailStr strictness for
     # the "standard fields" contract.
     linkedin_url: HttpUrl | None = None
+    # Spec 007: executor-side contract for upstream systems (structured
+    # profile, resume parser, LLM-driven question matcher) to communicate
+    # per-form screening answers. Keys are substrings matched against form
+    # labels (case-insensitive, treated as literal via re.escape); values are
+    # typed verbatim into the resolved widget. default_factory=dict because
+    # None vs {} has no semantic meaning here — callers may always omit the
+    # field. Standard fields, EEO, resume, GDPR, and submit are excluded
+    # from matching by fill_custom_answers.
+    custom_answers: dict[str, str] = Field(default_factory=dict)
 
 
 class ApplyRequest(BaseModel):
