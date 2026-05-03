@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>EEO fixture — section-wrapped variant</title>
+  <style>
+    [hidden] { display: none; }
+    [role="option"] { padding: 4px 8px; cursor: pointer; }
+    .combo-wrap { margin: 12px 0; }
+    label { display: block; font-weight: 600; }
+    .selected { font-style: italic; color: #444; min-height: 1em; }
+  </style>
+</head>
+<body>
+  <!--
+    Section-wrapped EEO variant. Stage 1 of select_eeo_decline catches every
+    `[role="combobox"]` inside `#demographic-section`. The label-pattern stage
+    should also match each via aria-label / `<label for>` resolution, and the
+    dedupe path should keep the count at four (gender, race, veteran, disability).
+
+    Disability is intentionally ADVERSARIAL: it lists "No, I do not have a
+    disability" alongside "I don't wish to answer". A substring matcher that
+    catches "do not" or partial fragments would land on the negative answer
+    and falsely assert no-disability on the applicant's behalf. The full
+    decline phrase from EEO_DECLINE_VALUES ("I don't wish to answer") only
+    matches the third option.
+  -->
+  <form id="form">
+    <div id="demographic-section">
+      <h2>Voluntary self-identification</h2>
+
+      <div class="combo-wrap" data-name="gender">
+        <label for="gender-input">What is your gender?</label>
+        <div class="combo-shell">
+          <input id="gender-input" type="text" role="combobox" aria-autocomplete="list" autocomplete="off" />
+        </div>
+        <ul role="listbox" hidden>
+          <li role="option">Female</li>
+          <li role="option">Male</li>
+          <li role="option">Non-binary</li>
+          <li role="option">Decline To Self Identify</li>
+        </ul>
+        <div class="selected" data-for="gender"></div>
+      </div>
+
+      <div class="combo-wrap" data-name="race">
+        <label for="race-input">Race / ethnicity</label>
+        <div class="combo-shell">
+          <input id="race-input" type="text" role="combobox" aria-autocomplete="list" autocomplete="off" />
+        </div>
+        <ul role="listbox" hidden>
+          <li role="option">Asian</li>
+          <li role="option">Black or African American</li>
+          <li role="option">Hispanic or Latino</li>
+          <li role="option">White</li>
+          <li role="option">Decline To Self Identify</li>
+        </ul>
+        <div class="selected" data-for="race"></div>
+      </div>
+
+      <div class="combo-wrap" data-name="veteran">
+        <label for="veteran-input">Are you a protected veteran?</label>
+        <div class="combo-shell">
+          <input id="veteran-input" type="text" role="combobox" aria-autocomplete="list" autocomplete="off" />
+        </div>
+        <ul role="listbox" hidden>
+          <li role="option">Yes, I am a protected veteran</li>
+          <li role="option">No, I am not a protected veteran</li>
+          <li role="option">I don't wish to answer</li>
+        </ul>
+        <div class="selected" data-for="veteran"></div>
+      </div>
+
+      <div class="combo-wrap" data-name="disability">
+        <label for="disability-input">Do you have a disability?</label>
+        <div class="combo-shell">
+          <input id="disability-input" type="text" role="combobox" aria-autocomplete="list" autocomplete="off" />
+        </div>
+        <ul role="listbox" hidden>
+          <li role="option">Yes, I have a disability</li>
+          <li role="option">No, I do not have a disability</li>
+          <li role="option">I don't wish to answer</li>
+        </ul>
+        <div class="selected" data-for="disability"></div>
+      </div>
+    </div>
+  </form>
+
+  <script>
+    document.querySelectorAll('.combo-wrap').forEach(wrap => {
+      const input = wrap.querySelector('input[role="combobox"]');
+      const listbox = wrap.querySelector('ul[role="listbox"]');
+      const selected = wrap.querySelector('.selected');
+      const open = () => { listbox.hidden = false; };
+      input.addEventListener('click', open);
+      input.addEventListener('focus', open);
+      listbox.addEventListener('click', (e) => {
+        const t = e.target;
+        if (t instanceof HTMLElement && t.matches('li[role="option"]')) {
+          selected.textContent = t.textContent;
+          listbox.hidden = true;
+        }
+      });
+    });
+  </script>
+</body>
+</html>
