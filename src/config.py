@@ -15,6 +15,15 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_api_key: str = ""
 
+    stealth_enabled: bool = True
+    timezone_id: str = "America/New_York"
+
+    human_jitter_enabled: bool = True
+    human_delay_min_ms: int = 15
+    human_delay_max_ms: int = 25
+    human_pause_min_ms: int = 80
+    human_pause_max_ms: int = 250
+
 
 @lru_cache
 def get_settings() -> Settings:
