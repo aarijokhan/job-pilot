@@ -47,4 +47,6 @@ bash scripts/try.sh                        # send a sample POST /apply
 
 ## What I'd do with more time
 
-<!-- TODO: fill in at hour 40+ -->
+- **Schema split for `work_authorization`.** Currently a single payload field tries to satisfy both US-style descriptive authorization questions ("I am authorized to work for any employer") and per-region binary eligibility questions ("Are you eligible to work in Singapore?"). The two have different semantic shapes and need separate schema fields (`work_authorization` vs `role_eligibility`) to fill safely. Surfaced during spec 005 gate-4 verification.
+- **`custom_answers` payload extension.** Per-employer custom-question routing — a payload-side map from question fingerprints to applicant-authored answers, so the agent never invents per-form values it can't justify. Closes the per-form payload divergence documented in spec 003 gate-6.
+- **`home_address` payload extension.** Transcarent's home-address text input is currently unfilled because the schema has no field for it.
