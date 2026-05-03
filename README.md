@@ -109,7 +109,7 @@ Each failure mode returns a structured body with `error`, `reason`, and (where a
 
 ### Verification-driven discipline
 
-Each spec ran through six to eight named verification gates with explicit human eyeball pause points before any e2e assertion landed. Eight findings surfaced across the build that fixture-only testing would not have caught — six implementation bugs, one spec assumption error, and one design-working-as-intended.
+Each spec ran through six to eight named verification gates with explicit human eyeball pause points before any e2e assertion landed. Nine findings surfaced across the build that fixture-only testing would not have caught — six implementation bugs, one spec assumption error, one design-working-as-intended, and one silent-regression-in-gated-test-infrastructure.
 
 **Six were implementation bugs** caught against live forms before they shipped: `page.fill` setting React's DOM `value` without committing component state so the form would not submit; `set_input_files` racing the resume-chip render so the screenshot captured an in-progress UI; `press(ch, delay=N)` interpreted as keystroke-hold rather than inter-key gap and rejecting multi-byte chars; `select_combobox`'s `.first` picking an invisible option when multiple comboboxes shared an option phrase, latent until the `:visible` filter was added; the EEO multi-attempt retry loop corrupting react-select state across attempts and pushing one form to 142s of wall-clock failure before being refactored to ~600ms with open-once-scan.
 
@@ -117,7 +117,9 @@ Each spec ran through six to eight named verification gates with explicit human 
 
 **One was design-working-as-intended.** A `Country` `custom_answers` key matched both Modern Health's intended `Country*` combobox and the `intl-tel-input` phone widget's hidden country-code combo. The ambiguous-match warning surfaced both labels in the structured log; the caller-side fix to `Country*` resolved it in under a minute, with no adapter change.
 
-The third category is the strongest argument for the gate discipline — verification surfaces *both* my mistakes *and* reality being weirder than expected, with the design's surfacing protocol making the weird cases trivially fixable from the caller's side.
+**One was a silent regression in e2e infrastructure.** The Tucows URL allowlist was tightened to `boards.tucows.com` — a hostname that does not resolve in DNS — while the e2e test correctly pointed at the brief's actual URL (`tucows.com/careers/jobs?gh_jid=...`). Because the e2e suite is gated behind `pytest -m e2e` (skipped by `pytest -m "not e2e"`, which is what runs in the dev loop and what the regression-suite invocations have used), the broken allowlist went uncaught between the tightening commit and a manual `curl` against the live API surfaced `ERR_NAME_NOT_RESOLVED`. Fix landed with both variants (`tucows.com` and `www.tucows.com`) plus a regression-guard test asserting the old hostname is now rejected. Live Tucows e2e re-verified at 83s wall-clock (`fields_filled=11`, `questions_answered=3`) — nothing else regressed during the broken interval.
+
+The last two categories are the strongest argument for the gate discipline. The third surfaces *both* my mistakes *and* reality being weirder than expected, with the design's surfacing protocol making the weird cases trivially fixable from the caller's side. The fourth is a reminder that pytest-marker gating cuts both ways: it keeps the dev loop fast, but the gated path needs its own re-run cadence (and ideally a CI matrix) — without one, regressions in infrastructure that only the gated tests exercise can sit silently. The README's verification-driven framing is itself the mitigation here: walking through the live `try.sh` against each verified URL during README work surfaced this within minutes.
 
 ### Honest under-detection over fabricated coverage
 
