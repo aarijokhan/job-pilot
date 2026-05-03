@@ -32,6 +32,13 @@
       first_name         — id matches "#first_name"
       combo_q            — role="combobox"
       demo_q             — descendant of #demographic-section
+
+    Four candidates SHOULD be excluded by OPEN_QUESTION_LABEL_EXCLUSIONS
+    (spec 005 — defense in depth against future factual-question textareas):
+      q_salary             — salary/compensation pattern
+      q_how_did_you_hear   — how-did-you-hear pattern
+      q_current_employer   — current employer pattern
+      q_notice_period      — notice period (current employer / dates pattern)
   -->
 
   <label for="q_ends_with_q">Why this team?</label>
@@ -74,5 +81,18 @@
     <label for="demo_q">Why this demographic?</label>
     <textarea id="demo_q"></textarea>
   </div>
+
+  <!-- Spec 005: factual-question textareas dropped by OPEN_QUESTION_LABEL_EXCLUSIONS -->
+  <label for="q_salary">What are your salary expectations?</label>
+  <textarea id="q_salary"></textarea>
+
+  <label for="q_how_did_you_hear">How did you hear about this role?</label>
+  <textarea id="q_how_did_you_hear"></textarea>
+
+  <label for="q_current_employer">What is your current employer?</label>
+  <textarea id="q_current_employer" required></textarea>
+
+  <label for="q_notice_period">What is your notice period? Please describe in detail so we can plan around your start date.</label>
+  <textarea id="q_notice_period" required></textarea>
 </body>
 </html>

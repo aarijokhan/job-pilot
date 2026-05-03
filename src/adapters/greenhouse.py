@@ -441,6 +441,42 @@ OPEN_QUESTION_EXCLUSIONS: tuple[str, ...] = (
     '[name="g-recaptcha-response"]',  # invisible reCAPTCHA, never type
 )
 
+# Spec 005: defense-in-depth against future factual-question fabrication traps.
+#
+# Spec 003 gate-6 caught the LLM refusing to invent a "How did you hear about
+# this job?" answer. The fix was to narrow `enumerate_open_questions` to
+# textareas only — Greenhouse's no-code form builder lets employers pick the
+# DOM widget independently of the prompt phrasing, so factual questions ("What
+# is your salary expectation?", "How did you hear?", "What is your notice
+# period?") can render as either short text inputs OR long textareas. The
+# textareas-only narrowing closes the trap for every verified-set form today,
+# but a future Greenhouse template that renders a salary or how-did-you-hear
+# prompt as a textarea would re-open it.
+#
+# `OPEN_QUESTION_LABEL_EXCLUSIONS` is the second filter: even after the DOM
+# narrowing accepts a candidate, the resolved label must NOT match any of these
+# factual-question patterns. Three groups, grounded in spec 003 gate-5
+# inventories:
+#
+#   - salary/compensation: Tucows + Valtech both ask, both render as text-input
+#     in the verified set; defense against a future textarea variant.
+#   - how-did-you-hear: Modern Health asks, renders as text-input today.
+#   - current employer / dates: catches Valtech's "availability and notice
+#     period" textarea that's currently filter-rejected by coincidence (no `?`,
+#     no question word). This makes the under-detection structural.
+#
+# Discipline (per spec 003's `OPEN_QUESTION_EXCLUSIONS`): future specs APPEND
+# to this tuple, never rewrite. Safer to under-detect than over-detect.
+OPEN_QUESTION_LABEL_EXCLUSIONS: tuple[str, ...] = (
+    r"salary|compensation|pay (range|expectation)",
+    r"how did you hear|where did you hear|how (did|do) you (find|learn about)",
+    r"current (employer|company|role)|end date|start date|notice period",
+)
+_OPEN_QUESTION_LABEL_EXCLUSION_RE = re.compile(
+    "|".join(OPEN_QUESTION_LABEL_EXCLUSIONS),
+    re.IGNORECASE,
+)
+
 _QUESTION_FIRST_WORD = re.compile(
     r"^\s*(why|what|how|describe|tell|explain)\b",
     re.IGNORECASE,
@@ -556,6 +592,12 @@ async def enumerate_open_questions(root: FormRoot) -> list[OpenQuestion]:
         # exists. The selector-based exclusion above only catches the wrapped
         # case; this catches forms whose demographic prompts are bare.
         if eeo_pattern.search(label_raw):
+            continue
+        # Spec 005: drop factual-question labels (salary, how-did-you-hear,
+        # current employer / dates). Defense in depth on top of the textareas-
+        # only narrowing — catches future Greenhouse templates that render a
+        # factual prompt as a textarea.
+        if _OPEN_QUESTION_LABEL_EXCLUSION_RE.search(label_raw):
             continue
         required_raw = await el.evaluate(
             "el => el.required || el.getAttribute('aria-required') === 'true'"
