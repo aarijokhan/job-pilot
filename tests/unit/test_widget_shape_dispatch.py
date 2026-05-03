@@ -139,3 +139,62 @@ async def test_fill_standard_fields_types_into_text_input_for_eligibility() -> N
             assert await page.locator("#elig").input_value() == "Yes"
         finally:
             await browser.close()
+
+
+@pytest.mark.asyncio
+async def test_fill_standard_fields_types_linkedin_url_into_text_input() -> None:
+    """Spec 006: payload linkedin_url (HttpUrl) lands in a labeled text input
+    via the text_input branch. Confirms str() coercion of HttpUrl works at
+    the dispatch site, and that the dynamic-id label-resolution path picks
+    the right element.
+
+    Uses a `question_NNN`-shaped id to mirror what gate-1 inspection found
+    on every verified-set form.
+    """
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page()
+            await page.set_content(
+                """<!DOCTYPE html><html><body>
+                <input id="first_name" />
+                <input id="last_name" />
+                <input id="email" />
+                <input id="phone" />
+                <label for="question_999">LinkedIn Profile*</label>
+                <input id="question_999" type="text" />
+                </body></html>"""
+            )
+            applicant = Applicant(
+                first_name="Jane",
+                last_name="Doe",
+                email="jane@example.com",
+                phone="+15551234567",
+                linkedin_url="https://www.linkedin.com/in/jane-doe",
+            )
+            filled = await fill_standard_fields(page, applicant)
+            # 4 standard + 1 linkedin_url text_input = 5
+            assert filled == 5
+            typed = await page.locator("#question_999").input_value()
+            # str(HttpUrl) may add a trailing slash; assert hostname + path
+            # rather than exact equality so the test isn't fragile to
+            # Pydantic's normalization choices.
+            assert "linkedin.com/in/jane-doe" in typed
+            assert typed.startswith("https://")
+        finally:
+            await browser.close()
+
+
+def test_labeled_question_fields_includes_linkedin() -> None:
+    # Sanity check that LABELED_QUESTION_FIELDS gained the linkedin_url entry
+    # with the expected pattern. Catches a future spec accidentally removing
+    # it during a refactor.
+    import re
+
+    assert "linkedin_url" in LABELED_QUESTION_FIELDS
+    pattern = LABELED_QUESTION_FIELDS["linkedin_url"]
+    # Exact phrasings observed at gate-1 inspection across all four forms.
+    assert re.search(pattern, "LinkedIn Profile*", re.IGNORECASE)
+    assert re.search(pattern, "LinkedIn Profile", re.IGNORECASE)
+    assert re.search(pattern, "LinkedIn URL", re.IGNORECASE)
+    assert re.search(pattern, "linkedin", re.IGNORECASE)

@@ -53,3 +53,32 @@ def test_missing_resume_path_rejected() -> None:
 def test_empty_resume_path_rejected() -> None:
     with pytest.raises(ValidationError):
         ApplyRequest(**{**VALID_REQUEST, "resume_path": ""})
+
+
+def test_linkedin_url_optional_default_none() -> None:
+    # Spec 006: payload owners can omit linkedin_url; agent skips silently
+    # via the existing fill-conditionally rule.
+    a = Applicant(**VALID_APPLICANT)
+    assert a.linkedin_url is None
+
+
+def test_linkedin_url_accepts_full_https_url() -> None:
+    a = Applicant(
+        **VALID_APPLICANT, linkedin_url="https://www.linkedin.com/in/jane-doe"
+    )
+    assert a.linkedin_url is not None
+    # Pydantic's HttpUrl normalizes; just verify the host survives the round-trip.
+    assert "linkedin.com" in str(a.linkedin_url)
+
+
+def test_linkedin_url_rejects_partial_url_no_scheme() -> None:
+    # HttpUrl strictness — guards against payload owners sending a "looks
+    # like a URL" string that the form would later reject server-side.
+    # Same contract as email's EmailStr strictness.
+    with pytest.raises(ValidationError):
+        Applicant(**VALID_APPLICANT, linkedin_url="linkedin.com/in/jane")
+
+
+def test_linkedin_url_rejects_arbitrary_string() -> None:
+    with pytest.raises(ValidationError):
+        Applicant(**VALID_APPLICANT, linkedin_url="not a url")

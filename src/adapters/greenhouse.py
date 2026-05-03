@@ -46,6 +46,14 @@ SELECTORS: dict[str, str] = {
 LABELED_QUESTION_FIELDS: dict[str, str] = {
     "location_city": r"city|location",
     "work_authorization": r"authoriz|eligible to work",
+    # Spec 006: closes the brief's standard-fields contract. All four
+    # verified Greenhouse forms render LinkedIn as a plain <input type="text">
+    # with a dynamic id (`question_NNN`) and the label phrasing "LinkedIn
+    # Profile" (Modern Health adds the required `*`). The `r"linkedin"`
+    # case-insensitive substring catches all of them via get_by_label;
+    # detect_widget_shape returns text_input; fill_standard_fields routes
+    # through the text_input branch added in spec 005.
+    "linkedin_url": r"linkedin",
 }
 
 # EEO / demographic field detection. Two-stage:
@@ -200,9 +208,13 @@ async def fill_standard_fields(root: FormRoot, applicant: Applicant) -> int:
             filled += 1
 
     for field, label_pattern in LABELED_QUESTION_FIELDS.items():
-        value: str | None = getattr(applicant, field)
-        if not value:
+        # Spec 006: linkedin_url is HttpUrl (not str), so the value can be
+        # str | HttpUrl | None across the dispatch dict's keys. Stringify
+        # at the type-into site — str(HttpUrl(...)) returns the URL string.
+        raw_value = getattr(applicant, field)
+        if not raw_value:
             continue
+        value = str(raw_value)
         trigger = root.get_by_label(re.compile(label_pattern, re.IGNORECASE)).first
         if await trigger.count() == 0:
             continue

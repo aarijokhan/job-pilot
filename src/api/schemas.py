@@ -27,6 +27,10 @@ class Applicant(BaseModel):
     preferred_first_name: str | None = None
     location_city: str | None = None
     work_authorization: str | None = None
+    # Spec 006: HttpUrl rejects partial URLs ("linkedin.com/in/jane" with no
+    # scheme) at request validation, matching email's EmailStr strictness for
+    # the "standard fields" contract.
+    linkedin_url: HttpUrl | None = None
 
 
 class ApplyRequest(BaseModel):
