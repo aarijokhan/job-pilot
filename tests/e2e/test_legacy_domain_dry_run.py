@@ -46,9 +46,13 @@ async def test_legacy_domain_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    # Transcarent: 4 standard text + work_authorization combobox.
+    # Transcarent: 4 standard text + work_authorization combo + 4 EEO
+    # declines (gender / hispanic / veteran / disability) via the label-
+    # pattern fallback — Transcarent has no #demographic-section wrapper.
+    # Disability uses the "I do not want to answer" variant phrasing —
+    # see spec 004 Implementation findings, gate-5 phrasing-variant entry.
     # No #preferred_name; no question textareas (only the invisible
     # g-recaptcha textarea, which OPEN_QUESTION_EXCLUSIONS rejects).
-    assert resp.fields_filled == 5
+    assert resp.fields_filled == 9
     assert resp.questions_answered == 0
     assert Path(resp.screenshot_path).is_file()

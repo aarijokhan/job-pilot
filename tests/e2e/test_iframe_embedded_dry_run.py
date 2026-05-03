@@ -49,9 +49,12 @@ async def test_iframe_embedded_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    # Tucows: 4 standard text + work_authorization combobox + 3 LLM-answered
-    # textareas (replaced-manual-process, dev-experience-improvement, AI-tools).
+    # Tucows: 4 standard text + work_authorization combo + 5 EEO declines
+    # (gender / 2SLGBTQ+ / disability / veteran / ethnicity multi-select) +
+    # 3 LLM-answered textareas (replaced-manual-process, dev-experience-
+    # improvement, AI-tools). All 5 EEO combos use "Decline to disclose" —
+    # see spec 004 Implementation findings, gate-5 phrasing-variant entry.
     # No #preferred_name on this form.
-    assert resp.fields_filled == 5
+    assert resp.fields_filled == 10
     assert resp.questions_answered == 3
     assert Path(resp.screenshot_path).is_file()
