@@ -159,7 +159,76 @@ upload_resume
 - **Whether `enumerate_open_questions` already-non-empty guard surfaces any test-fixture regression.** The existing fixture has empty textareas; the guard should not change any current-state assertion. Verify at gate 3.
 
 ## Implementation findings
-*(Empty — populated as gates 1–8 execute.)*
+
+### Gate 1 — live form inspection (2026-05-03)
+
+Probe: `scripts/probe_custom_answers_candidates.py` (local-only — `scripts/probe_*.py` is gitignored; the gate-1 inspection scripts are kept out of the shipped repo per the existing convention for ad-hoc verification tooling). Scopes inputs to non-chrome elements (drops `header / nav / [role="search"]` and `*-filter` ids), dedupes react-select hidden inner inputs by class-`select` ancestor, classifies into standard / EEO / resume / GDPR / LLM-textarea / candidate / hidden / page-chrome.
+
+**Modern Health** (`/jobs/8465250002`, the e2e + sample-payload URL) — 6 candidates:
+| Required | Shape       | Label                                                                   |
+|---|---|---|
+| * | combobox    | `Country*`                                                              |
+| * | combobox    | `Do you have at least 5 years of professional Product Marketing experience? *` |
+| * | combobox    | `Have you spent at least 3 years working in the healthcare industry?*` |
+| * | text_input  | `Have completed any Product Marketing Certification programs? If you have, please list or describe.` |
+|   | text_input  | `Website`                                                               |
+|   | text_input  | `How did you hear about this job?`                                      |
+
+The 5-year PM combo and 3-year healthcare combo (the user's reference targets) are present and required. "How did you hear about this job?" is a text_input here — the LLM exclusion still applies (LLM shouldn't fabricate sources) but the caller-supplied custom_answers path is legitimate for it.
+
+**Tucows** — 4 candidates: `Country*`, `Have you previously worked for Tucows…`, `How did you hear about the opportunity?*`, `What are your salary expectations?*`. Three of four are required; "salary expectations" being a required text_input is exactly the case the LLM exclusion was added for — the caller can now supply it.
+
+**Transcarent** — 8 candidates: `Country*`, `School`, `Degree`, `Discipline`, `End date year`, `Website`, `Home Address*`, `Will you now or in the future require sponsorship for employment visa status?*`. The education-history group (School / Degree / Discipline / End date) is per-row dynamic — `school--0` etc. — caller would need to supply per-row keys to fill multiple education entries; out of scope for v1 (single-row only).
+
+**Valtech** — 0 candidates. Probe returns only 3 page-chrome elements and 0 application-form inputs; the application form was already noted as eligibility-deferred in spec 005 gate-4 (commit `ef1ed6b`). No e2e bump expected.
+
+### Implications for sample payload (Gate 5)
+
+`examples/payload.json` should add Modern Health's three required screening-question keys plus `Country` to demonstrate the universal-field case. Substring keys (chosen for specificity, not full label matching):
+
+```json
+"custom_answers": {
+  "Country": "United States",
+  "5 years of professional Product Marketing experience": "Yes",
+  "3 years working in the healthcare industry": "Yes",
+  "Product Marketing Certification programs": "Yes — completed Pragmatic Institute PMM in 2022."
+}
+```
+
+Substring `"5 years of professional Product Marketing experience"` is specific enough not to collide with the 3-year healthcare label. Cert-programs key uses a substring of the prompt, not the literal `?` form, so `re.escape` doesn't matter here — but the test plan still covers a `?`-containing key.
+
+### Implications for e2e count bumps (Gate 7)
+
+- **Modern Health**: +4 (`Country*` + 5-yr PM + 3-yr healthcare + cert programs). Bumps `fields_filled` 10 → 14, assuming all four fill cleanly at gate 6.
+- **Tucows / Transcarent / Valtech**: no bump. Their e2e payloads do not include `custom_answers` and their tests assert the existing counts.
+
+### Gate 6 — live verification (2026-05-03)
+
+**Run 1** with `custom_answers["Country"]` produced `fields_filled=13` (one short) and the structured log surfaced:
+
+```
+custom_answer_ambiguous  key_preview="Country"
+                         matched_count=2
+                         matched_labels=["Country*", "Phone*"]
+```
+
+The substring `Country` matched both Modern Health's intended `Country*` combobox AND the `intl-tel-input` phone widget's hidden country-code combobox (whose accessible name `Country` resolves via Playwright's `get_by_label`, while the DOM-ancestor label resolver surfaces the wrapping `<label>Phone*</label>`). The ambiguous-match skip behavior fired exactly as designed — surfaced the collision in structured logs with `matched_labels`, refused to fictionalize a fill.
+
+**Caller-side fix** (more specific key: `Country*`) resolved without any adapter change. **Run 2** produced `fields_filled=14` with all four `custom_answer_filled` lines and zero warnings:
+
+```
+custom_answer_filled  key_preview="Country*"                                      shape=combobox
+custom_answer_filled  key_preview="5 years of professional Product Marketing…"   shape=combobox
+custom_answer_filled  key_preview="3 years working in the healthcare industry"   shape=combobox
+custom_answer_filled  key_preview="Product Marketing Certification programs"     shape=text_input
+custom_filled         count=4                                                     duration_ms=2523
+```
+
+This is evidence the design's surfacing contract works in production: an upstream system hitting this collision would see the warning in logs (with the actual matched labels capped at 5), iterate the key specificity, and proceed. The dict-shape and the `matched_labels`-in-warning structure are doing real work; this gate would have failed silently with a generic "ambiguous" message.
+
+The finding belongs to a new gate-verification category — *design-working-as-intended* (vs. implementation bug or spec assumption error). First instance across the build; worth naming explicitly in the README's reflective section.
+
+Considered but rejected (path B): adapter-side exclusion for elements inside `intl-tel-input` widgets. Rejected as scope creep — one third-party widget on one form, hard-coding it puts Greenhouse-third-party-widget knowledge in the wrong locus of responsibility (the executor, not the upstream answer-generator). Future forms with different phone libraries would need their own exclusions; whack-a-mole. The caller-side fix preserves the executor/upstream separation: agent routes safely, upstream owns key specificity. Same boundary as "the agent doesn't know if the applicant is eligible to work in Singapore."
 
 ## Implementation note
 Spec 007 closes the gap from "reaches pre-submit" to "completes the application" without compromising the safety architecture. The applicant authors the answers; the agent relays them. Standard fields remain a hardcoded-strict subset (rejected URLs and emails fail at request validation); EEO and GDPR remain hard policy in code; LLM remains scoped to free-form prose.
