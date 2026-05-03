@@ -25,14 +25,27 @@ SELECTORS: dict[str, str] = {
     "submit": 'button[type="submit"]',
 }
 
-# Per-employer custom-question comboboxes have dynamic input ids
+# Per-employer custom-question fields have dynamic input ids
 # (`question_35724340002` etc.) but stable label wording. We resolve their
 # trigger via `get_by_label(<pattern>)` rather than a CSS id selector.
 # Patterns are case-insensitive substrings; broaden if a sample form uses
 # different phrasing rather than narrowing per-employer.
-COMBOBOX_FIELDS: dict[str, str] = {
+#
+# Spec 005 rename — these fields are no longer assumed to be comboboxes.
+# Greenhouse's no-code form builder lets employers pick the widget type
+# independently of the question phrasing, so the same `work_authorization`
+# label can resolve to a react-select combobox (Modern Health, Tucows,
+# Transcarent) or a plain text input (Valtech). `fill_standard_fields`
+# inspects the resolved element via `detect_widget_shape` and dispatches
+# accordingly.
+#
+# `eligible to work` joins the work_authorization regex to catch Valtech's
+# "Are you eligible to work in Singapore?" — the "to work" disambiguator
+# preserves the work-status intent without admitting general-eligibility
+# false positives ("eligible for stock options", "relocation eligibility").
+LABELED_QUESTION_FIELDS: dict[str, str] = {
     "location_city": r"city|location",
-    "work_authorization": r"authoriz",
+    "work_authorization": r"authoriz|eligible to work",
 }
 
 # EEO / demographic field detection. Two-stage:
@@ -122,6 +135,38 @@ async def resolve_form_root(page: Page) -> FormRoot:
     return frame
 
 
+WidgetShape: TypeAlias = Literal["combobox", "native_select", "text_input"]
+
+
+async def detect_widget_shape(locator: Locator) -> WidgetShape:
+    """Inspect a label-resolved element and classify its widget shape.
+
+    Returns one of `combobox` (react-select), `native_select` (Classic
+    `<select>`), or `text_input` (plain `<input>`). Single round-trip JS
+    evaluator that reads `role` and `tagName`.
+
+    Default-safe-branch: any shape that doesn't match `combobox` or `SELECT`
+    returns `text_input` — the loud-failing tolerant fallback. `_type_into`
+    either lands the value visibly in the screenshot or misses visibly;
+    `select_combobox` against a non-listbox times out silently for ~5s
+    and produces no diagnostic. Per the user's dispatch-defaults rule
+    (memory: feedback_default_safe_branch).
+    """
+    raw: str = await locator.evaluate(
+        """el => {
+            const role = (el.getAttribute && el.getAttribute('role')) || '';
+            if (role.toLowerCase() === 'combobox') return 'combobox';
+            if (el.tagName === 'SELECT') return 'native_select';
+            return 'text_input';
+        }"""
+    )
+    if raw == "combobox":
+        return "combobox"
+    if raw == "native_select":
+        return "native_select"
+    return "text_input"
+
+
 async def fill_standard_fields(root: FormRoot, applicant: Applicant) -> int:
     """Fill the standard payload fields, dispatching per widget shape.
 
@@ -129,17 +174,19 @@ async def fill_standard_fields(root: FormRoot, applicant: Applicant) -> int:
     fires the events React listens for so state commits and onBlur validation
     runs, and works on real Classic pages too at a small per-char cost.
 
-    Combobox fields (`location_city`, `work_authorization`) branch on
-    `detect_platform`: Modern → react-select via `select_combobox`; Classic →
-    native `select_option(label=...)`. The Classic branch is unverified live
-    (no Classic sample in the verified set has these fields wired) — spec 003
-    documents this as a known limitation.
+    Labeled-question fields (`location_city`, `work_authorization`) branch on
+    `detect_widget_shape`: react-select combobox → `select_combobox`; native
+    `<select>` → `select_option(label=...)`; plain text input → `_type_into`.
+    Greenhouse's no-code form builder lets employers pick widget type per-form,
+    so the same label can land on different DOM shapes — Valtech renders
+    "Are you eligible to work in Singapore?" as a plain text input where
+    Modern Health/Tucows/Transcarent render the equivalent question as a
+    react-select combobox. Spec 005 unfreezes this by inspecting at runtime.
 
     All optional fields follow the fill-conditionally rule: skip silently when
     either the payload omits the value or the form lacks the input.
     `fields_filled` only counts what was actually written.
     """
-    platform = await detect_platform(root)
     filled = 0
 
     for field in ("first_name", "last_name", "email", "phone"):
@@ -152,17 +199,24 @@ async def fill_standard_fields(root: FormRoot, applicant: Applicant) -> int:
             await _type_into(root, sel, applicant.preferred_first_name)
             filled += 1
 
-    for field, label_pattern in COMBOBOX_FIELDS.items():
+    for field, label_pattern in LABELED_QUESTION_FIELDS.items():
         value: str | None = getattr(applicant, field)
         if not value:
             continue
         trigger = root.get_by_label(re.compile(label_pattern, re.IGNORECASE)).first
         if await trigger.count() == 0:
             continue
-        if platform == "modern":
+        shape = await detect_widget_shape(trigger)
+        if shape == "combobox":
             await select_combobox(root, trigger, value)
-        else:
+        elif shape == "native_select":
             await trigger.select_option(label=value)
+        else:
+            # text_input — type directly into the resolved element rather than
+            # via SELECTORS, since labeled-question inputs have dynamic ids.
+            await human.scroll_into_view_then_click(trigger)
+            await human.type_with_jitter(trigger, value)
+            await trigger.press("Tab")
         filled += 1
 
     return filled
