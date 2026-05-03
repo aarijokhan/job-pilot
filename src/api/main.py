@@ -10,7 +10,7 @@ from src.agent.llm import LLMClient, make_provider
 from src.agent.orchestrator import apply as run_apply
 from src.api.schemas import ApplyRequest, ApplyResponse
 from src.config import get_settings
-from src.exceptions import AgentError, LLMError
+from src.exceptions import AgentError, BotBlocked, FieldNotFound, LLMError
 
 
 @asynccontextmanager
@@ -43,8 +43,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="JobPilot Stealth Agent", lifespan=lifespan)
 
 
+@app.exception_handler(FieldNotFound)
+async def _field_not_found_handler(request: Request, exc: FieldNotFound) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"error": "field_not_found", "reason": str(exc)},
+    )
+
+
+@app.exception_handler(BotBlocked)
+async def _bot_blocked_handler(request: Request, exc: BotBlocked) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"error": "bot_blocked", "signal": exc.signal, "reason": str(exc)},
+    )
+
+
 @app.exception_handler(AgentError)
 async def _agent_error_handler(request: Request, exc: AgentError) -> JSONResponse:
+    # LLMError is orchestrator-soft-failed (spec 003) and never reaches here.
     return JSONResponse(status_code=500, content={"error": "internal", "reason": str(exc)})
 
 
