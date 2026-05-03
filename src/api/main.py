@@ -3,7 +3,9 @@ from contextlib import asynccontextmanager
 
 import structlog
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 from playwright.async_api import async_playwright
 
 from src.agent.llm import LLMClient, make_provider
@@ -41,6 +43,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="JobPilot Stealth Agent", lifespan=lifespan)
+
+
+# Spec 005: surface URL-allowlist failures as HTTP 400 (request-shape error)
+# rather than FastAPI's default 422 — that 422 collides with FieldNotFound's
+# 422 (field-mapping error). The two URL error codes are produced by the
+# job_url field validator in src.api.schemas.
+_URL_ALLOWLIST_ERROR_CODES = frozenset({"url_not_greenhouse", "url_must_be_https"})
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_validation_handler(
+    request: Request, exc: RequestValidationError
+) -> Response:
+    for err in exc.errors():
+        ctx_error = err.get("ctx", {}).get("error")
+        code = str(ctx_error) if ctx_error is not None else ""
+        if code in _URL_ALLOWLIST_ERROR_CODES:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "bad_request", "reason": code},
+            )
+    # Fall through to FastAPI's default handler (422 with the {detail: [...]}
+    # envelope and its own JSON encoding of validator context).
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(FieldNotFound)

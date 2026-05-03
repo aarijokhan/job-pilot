@@ -1,6 +1,22 @@
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field, HttpUrl
+from pydantic import BaseModel, EmailStr, Field, HttpUrl, field_validator
+
+# Spec 005: explicit two-tier allowlist. _DIRECT hosts are the four Greenhouse
+# families verified across specs 001–004. _ALLOWED_EMBEDDER hosts are non-
+# Greenhouse pages that embed a Greenhouse iframe via ?gh_jid= — Tucows is the
+# only verified embedder today. The gh_jid query check is a sanity gate on
+# already-allowed embedder hosts, NOT a universal admission key: gh_jid alone
+# does not bypass the host check, so attacker.evil.com/?gh_jid=fake rejects.
+_DIRECT_GREENHOUSE_HOSTS: frozenset[str] = frozenset({
+    "job-boards.greenhouse.io",
+    "job-boards.eu.greenhouse.io",
+    "boards.greenhouse.io",
+    "boards.eu.greenhouse.io",
+})
+_ALLOWED_EMBEDDER_HOSTS: frozenset[str] = frozenset({
+    "boards.tucows.com",
+})
 
 
 class Applicant(BaseModel):
@@ -18,6 +34,18 @@ class ApplyRequest(BaseModel):
     applicant: Applicant
     resume_path: str = Field(min_length=1)
     dry_run: bool = True
+
+    @field_validator("job_url")
+    @classmethod
+    def _check_greenhouse_host(cls, v: HttpUrl) -> HttpUrl:
+        if v.scheme != "https":
+            raise ValueError("url_must_be_https")
+        host = (v.host or "").lower()
+        if host in _DIRECT_GREENHOUSE_HOSTS:
+            return v
+        if host in _ALLOWED_EMBEDDER_HOSTS and "gh_jid=" in (v.query or ""):
+            return v
+        raise ValueError("url_not_greenhouse")
 
 
 class ApplyResponse(BaseModel):
