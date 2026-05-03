@@ -35,6 +35,7 @@ async def test_modernhealth_dry_run_reaches_pre_submit() -> None:
             # Modern Health's work_auth options are long descriptive strings;
             # this substring matches "I am authorized to work for any employer..."
             work_authorization="I am authorized",
+            linkedin_url="https://www.linkedin.com/in/jane-doe",
         ),
         resume_path=RESUME_PATH,
         dry_run=True,
@@ -46,13 +47,14 @@ async def test_modernhealth_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    # Modern Health: 4 standard text + work_authorization combo + 4 EEO
-    # declines (gender / hispanic / race / pronouns). The pronouns combo
-    # uses the variant phrasing "I do not wish to answer" — see spec 004
-    # Implementation findings, gate-5 phrasing-variant entry.
-    # No #preferred_name on this form; no question textareas (the cert-programs
-    # prompt is a single-line text input, not a textarea — see spec 003
-    # Implementation findings, gate-6 DOM/UX mismatch entry).
-    assert resp.fields_filled == 9
+    # Modern Health: 4 standard text + work_authorization combo + LinkedIn
+    # text input (spec 006) + 4 EEO declines (gender / hispanic / race /
+    # pronouns). The pronouns combo uses the variant phrasing "I do not
+    # wish to answer" — see spec 004 Implementation findings, gate-5
+    # phrasing-variant entry. No #preferred_name on this form; no question
+    # textareas (the cert-programs prompt is a single-line text input, not
+    # a textarea — see spec 003 Implementation findings, gate-6 DOM/UX
+    # mismatch entry).
+    assert resp.fields_filled == 10
     assert resp.questions_answered == 0
     assert Path(resp.screenshot_path).is_file()

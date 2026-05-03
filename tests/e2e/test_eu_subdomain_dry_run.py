@@ -37,6 +37,7 @@ async def test_eu_subdomain_dry_run_reaches_pre_submit() -> None:
             email="jane@example.com",
             phone="+15551234567",
             location_city="San Francisco",
+            linkedin_url="https://www.linkedin.com/in/jane-doe",
         ),
         resume_path=RESUME_PATH,
         dry_run=True,
@@ -48,12 +49,15 @@ async def test_eu_subdomain_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    # Valtech: 4 standard text + preferred_first_name + location_city combobox.
-    # No work_authorization combo on this form. No demographic section either —
-    # gate-5 inspection confirmed zero EEO combos, so select_eeo_decline is a
-    # no-op contributing 0. The "availability and notice period" textarea is
-    # intentionally filter-rejected (not required, no question word, no ?) —
-    # see spec 003 Implementation findings.
-    assert resp.fields_filled == 6
+    # Valtech: 4 standard text + preferred_first_name + location_city combobox
+    # + LinkedIn text input (spec 006). No work_authorization combo on this
+    # form (the eligibility text input remains intentionally unfilled — see
+    # spec 005 gate-4 finding on payload-vs-question semantic mismatch). No
+    # demographic section either — gate-5 inspection confirmed zero EEO
+    # combos, so select_eeo_decline is a no-op contributing 0. The
+    # "availability and notice period" textarea is intentionally filter-
+    # rejected (not required, no question word, no ?) — see spec 003
+    # Implementation findings.
+    assert resp.fields_filled == 7
     assert resp.questions_answered == 0
     assert Path(resp.screenshot_path).is_file()

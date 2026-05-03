@@ -38,6 +38,7 @@ async def test_iframe_embedded_dry_run_reaches_pre_submit() -> None:
             # Tucows uses binary Yes/No options for work_auth — substring match
             # against descriptive options (Modern Health-style) won't fire.
             work_authorization="Yes",
+            linkedin_url="https://www.linkedin.com/in/jane-doe",
         ),
         resume_path=RESUME_PATH,
         dry_run=True,
@@ -49,12 +50,12 @@ async def test_iframe_embedded_dry_run_reaches_pre_submit() -> None:
 
     assert resp.status == "success"
     assert resp.stopped_at == "pre_submit"
-    # Tucows: 4 standard text + work_authorization combo + 5 EEO declines
-    # (gender / 2SLGBTQ+ / disability / veteran / ethnicity multi-select) +
-    # 3 LLM-answered textareas (replaced-manual-process, dev-experience-
-    # improvement, AI-tools). All 5 EEO combos use "Decline to disclose" —
-    # see spec 004 Implementation findings, gate-5 phrasing-variant entry.
-    # No #preferred_name on this form.
-    assert resp.fields_filled == 10
+    # Tucows: 4 standard text + work_authorization combo + LinkedIn text
+    # input (spec 006) + 5 EEO declines (gender / 2SLGBTQ+ / disability /
+    # veteran / ethnicity multi-select) + 3 LLM-answered textareas
+    # (replaced-manual-process, dev-experience-improvement, AI-tools).
+    # All 5 EEO combos use "Decline to disclose" — see spec 004 Implementation
+    # findings, gate-5 phrasing-variant entry. No #preferred_name on this form.
+    assert resp.fields_filled == 11
     assert resp.questions_answered == 3
     assert Path(resp.screenshot_path).is_file()
