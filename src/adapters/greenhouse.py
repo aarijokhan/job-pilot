@@ -6,6 +6,7 @@ from typing import Literal, TypeAlias
 from playwright.async_api import Frame, Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from src.agent import human
 from src.api.schemas import Applicant
 from src.exceptions import AgentError, FieldNotFound
 
@@ -137,8 +138,8 @@ async def fill_standard_fields(root: FormRoot, applicant: Applicant) -> int:
 
 async def _type_into(root: FormRoot, selector: str, value: str) -> None:
     locator = root.locator(selector)
-    await locator.click()
-    await locator.press_sequentially(value, delay=20)
+    await human.scroll_into_view_then_click(locator)
+    await human.type_with_jitter(locator, value)
     await locator.press("Tab")
 
 
@@ -163,20 +164,24 @@ async def select_combobox(root: FormRoot, trigger: Locator, value: str) -> None:
     Raises `FieldNotFound` if the trigger can't be opened or no option matches.
     """
     try:
-        await trigger.click()
+        await human.scroll_into_view_then_click(trigger)
     except PlaywrightTimeoutError as err:
         raise FieldNotFound("combobox trigger could not be clicked") from err
 
     is_input = await trigger.evaluate("el => el.tagName === 'INPUT'")
     typeable = trigger if is_input else trigger.locator("input").first
-    await typeable.press_sequentially(value, delay=20)
+    await human.type_with_jitter(typeable, value)
 
-    option = root.locator('[role="option"]').filter(
+    # `:visible` filter is load-bearing when multiple comboboxes on the page
+    # share option text (e.g. EEO gender + race both expose "Decline To Self
+    # Identify"). Without it, `.first` picks the first DOM match — typically
+    # in a closed listbox — and `wait_for(visible)` then times out forever.
+    option = root.locator('[role="option"]:visible').filter(
         has_text=re.compile(re.escape(value), re.IGNORECASE)
     ).first
     try:
         await option.wait_for(state="visible", timeout=COMBOBOX_OPTION_TIMEOUT_MS)
-        await option.click()
+        await human.scroll_into_view_then_click(option)
     except PlaywrightTimeoutError as err:
         raise FieldNotFound(f"no combobox option matched {value!r}") from err
 
@@ -203,7 +208,7 @@ async def upload_resume(root: FormRoot, path: str) -> None:
 
 
 async def click_submit(root: FormRoot) -> None:
-    await root.locator(SELECTORS["submit"]).first.click()
+    await human.scroll_into_view_then_click(root.locator(SELECTORS["submit"]).first)
 
 
 # Open-ended question pipeline ────────────────────────────────────────────────
@@ -357,13 +362,13 @@ OPEN_QUESTION_FILL_TIMEOUT_MS = 60_000
 async def fill_open_question(question: OpenQuestion, answer: str) -> None:
     """Type the answer into the question's textarea via the human pattern.
 
-    The 60s timeout on `press_sequentially` is a defensive upper bound: a
-    200-word answer at 20ms/char is ~24s of typing, well past Playwright's
-    15s default. The realistic upper bound is whatever the LLM produces under
-    the max_words cap; 60s leaves headroom without masking real hangs.
+    The 60s `timeout_ms` is forwarded to `type_with_jitter`'s disabled-mode
+    `press_sequentially` call. A 200-word answer at 20ms/char is ~24s of
+    typing, past Playwright's 15s default. The jitter-on path doesn't need
+    the timeout (per-char presses are short) but the plumbing is symmetric.
     """
-    await question.locator.click()
-    await question.locator.press_sequentially(
-        answer, delay=20, timeout=OPEN_QUESTION_FILL_TIMEOUT_MS
+    await human.scroll_into_view_then_click(question.locator)
+    await human.type_with_jitter(
+        question.locator, answer, timeout_ms=OPEN_QUESTION_FILL_TIMEOUT_MS
     )
     await question.locator.press("Tab")
